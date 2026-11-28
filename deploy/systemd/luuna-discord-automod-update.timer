@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for Luuna Discord AutoMod releases every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+RandomizedDelaySec=30
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

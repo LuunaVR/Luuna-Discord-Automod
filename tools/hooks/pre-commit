@@ -1,0 +1,8 @@
+#!/bin/sh
+# Blocks a commit that stages secrets or personal data. Installed by tools/install_hooks.py.
+# Do not bypass this hook. CI runs the same checks as a second line of defence.
+root="$(git rev-parse --show-toplevel)" || exit 1
+py="$root/.venv/Scripts/python"
+[ -x "$py" ] || py="$root/.venv/bin/python"
+[ -x "$py" ] || py="$(command -v python3 || command -v python)"
+exec "$py" "$root/tools/scan.py" --root "$root" --staged --identity

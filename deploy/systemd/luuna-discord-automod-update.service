@@ -1,0 +1,14 @@
+[Unit]
+Description=Luuna Discord AutoMod updater
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/luuna-discord-automod/updater/automod_updater.py %h/luuna-discord-automod/config/updater.json
+Nice=15
+CPUQuota=60%
+MemoryMax=500M
+TimeoutStartSec=1800
+NoNewPrivileges=yes
+PrivateTmp=yes

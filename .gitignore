@@ -1,0 +1,50 @@
+# Private local state: credentials, deploy records, SSH, scan rules, pip cache
+.local/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.ppk
+id_*
+*_ed25519
+*_ed25519.pub
+privacy-rules.local*
+
+# Environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.hypothesis/
+.mypy_cache/
+.ruff_cache/
+
+# Data and runtime output
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+backups/
+logs/
+*.log
+tmp/
+temp/
+
+# Build and release artifacts
+build/
+dist/
+*.egg-info/
+coverage/
+.coverage
+htmlcov/
+reports/
+
+# Editors, coding tools and OS
+.vscode/
+.idea/
+.claude/
+.copilot/
+.DS_Store
+Thumbs.db

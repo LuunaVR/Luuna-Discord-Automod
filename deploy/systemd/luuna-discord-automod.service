@@ -1,0 +1,23 @@
+[Unit]
+Description=Luuna Discord AutoMod
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+EnvironmentFile=%h/luuna-discord-automod/config/env
+ExecStart=%h/luuna-discord-automod/bin/run.sh
+Restart=on-failure
+RestartSec=10
+# Share the machine politely with the other services running on it.
+Nice=10
+CPUQuota=50%
+MemoryHigh=300M
+MemoryMax=450M
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

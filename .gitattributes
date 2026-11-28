@@ -1,0 +1,9 @@
+# Keep line endings identical everywhere. Shell scripts and units must never gain carriage returns.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.tar.gz binary
+*.sig binary

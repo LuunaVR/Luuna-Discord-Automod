@@ -1,0 +1,37 @@
+name: Commit format
+
+# Every commit message on main is a conventional 'type: subject', one short lowercase line with no commas, trailers or attribution
+# (see docs/workflows.md). The commit-msg hook enforces it on the
+# maintainer's machine. This reports it on GitHub for pushes made from anywhere else. Only the
+# message is checked here: other people's commit addresses are theirs to publish.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  commit-format:
+    name: Commit format
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Check the commit messages
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -eu
+          case "${BEFORE:-}" in
+            ""|0000000000000000000000000000000000000000) range="HEAD" ;;
+            *) range="$BEFORE..HEAD" ;;
+          esac
+          python tools/scan.py --range "$range" --messages-only

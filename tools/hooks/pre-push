@@ -1,0 +1,23 @@
+#!/bin/sh
+# Scans every commit about to be pushed (content, messages, author metadata), then everything it reaches in full.
+# Installed by tools/install_hooks.py. Do not bypass.
+root="$(git rev-parse --show-toplevel)" || exit 1
+py="$root/.venv/Scripts/python"
+[ -x "$py" ] || py="$root/.venv/bin/python"
+[ -x "$py" ] || py="$(command -v python3 || command -v python)"
+zero="0000000000000000000000000000000000000000"
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ "$local_sha" = "$zero" ] && continue   # deleting a ref pushes no commits
+    if [ "$remote_sha" = "$zero" ]; then
+        range="$local_sha --not --remotes"    # a new branch: everything not already on a remote
+    else
+        range="$remote_sha..$local_sha"
+    fi
+    # shellcheck disable=SC2086
+    "$py" "$root/tools/scan.py" --root "$root" --range "$range" --identity || status=1
+    # Everything the pushed commit reaches is scanned in full, not only the lines it adds. The local snapshot
+    # refs that coding tools keep (refs/agents/...) are not pushed, so they are not part of this.
+    "$py" "$root/tools/scan.py" --root "$root" --history --revs "$local_sha" || status=1
+done
+exit $status

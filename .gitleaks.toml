@@ -1,0 +1,22 @@
+# Gitleaks configuration for Luuna Discord AutoMod.
+# Uses the maintained default rules plus the secret formats this project handles.
+# Paths, machine names, network addresses and Discord identifiers are covered by tools/scan.py,
+# which runs next to Gitleaks in the pre-commit and pre-push hooks and in CI.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "discord-bot-token"
+description = "Discord bot token"
+regex = '''[A-Za-z0-9_-]{23,28}\.[A-Za-z0-9_-]{6,7}\.[A-Za-z0-9_-]{27,}'''
+keywords = ["."]
+
+[[rules]]
+id = "automod-release-signing-key"
+description = "Private key for signing releases"
+regex = '''-----BEGIN (?:OPENSSH |EC |RSA )?PRIVATE KEY-----'''
+
+[allowlist]
+description = "The local runtime folder is never committed"
+paths = ['''^\.local/''']

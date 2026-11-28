@@ -1,0 +1,8 @@
+{
+  "root": "~/luuna-discord-automod",
+  "repo": "owner/repository",
+  "token_file": "~/luuna-discord-automod/config/github-token",
+  "allowed_signers": "~/luuna-discord-automod/config/allowed_signers",
+  "signer_identity": "release",
+  "service": "luuna-discord-automod.service"
+}

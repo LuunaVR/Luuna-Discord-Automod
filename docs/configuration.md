@@ -1,0 +1,120 @@
+# Configuration
+
+## Owner administration
+
+All administration happens in a direct message with the bot. There are no slash commands, prefix commands, or in server controls.
+
+1. The owner of a server sends the single word `automod`. Capitalization and surrounding spaces do not matter, anything else is ignored.
+2. Only the actual owner gets a response. Administrator permission is not enough. Anyone else is ignored without any reply.
+3. An owner of one server goes straight to that server's panel. An owner of several picks from a menu, with pages when there are more than 25.
+4. The panel shows status, permissions, configuration, database, and case counts, with three buttons: Recheck, Configure, and Test.
+
+```mermaid
+flowchart TD
+    DM["Send automod in a direct message"] --> W{"Who is asking?"}
+    W -- "the maintainer" --> C["Console<br/>Status, Rules, Limits, Logs, Changes,<br/>Emergency Stop, Servers"]
+    W -- "a server owner" --> S{"More than one server?"}
+    S -- yes --> P0["Pick a server"]
+    S -- no --> P["Server panel"]
+    P0 --> P
+    C -- "Servers" --> P0
+    P --> R["Recheck"]
+    P --> CF["Configure<br/>settings, Detection, Notifications, Save"]
+    P --> T["Test<br/>and Send to Moderators"]
+```
+
+A session is tied to one owner and one server and lives in a single message. Everything happens in that message, with Back buttons, so there is no need to send `automod` again for each task. Sending `automod` again edits the same message back to the start. A session ends after about thirty minutes of inactivity. Ownership is checked again on every click and every submitted form, so a transfer of ownership takes effect immediately. Review buttons in the moderation logs channel are separate and do not expire.
+
+There is no Enable or Disable control and no Switch Server button. A new server stays inactive until its configuration is complete and its checks pass. After that, monitoring starts by itself.
+
+### Recheck
+
+Runs every health check again. If the circuit breaker is open, it closes only when no critical check fails. This is the only way to resume after the breaker trips.
+
+### Test
+
+Opens a form for a sample message, the account age in days, the days since joining, and the number of previous messages. It runs the real detection engine and shows what would be detected, the factors, the automatic action, and the suggested action. It never deletes, mutes, warns, pings, creates a case, or changes any statistics.
+
+The form also takes an optional **User ID**, such as someone you already banned. The account age comes from the id itself, which works even for people who left or were banned, and the message count comes from the history scan, so the three number fields are ignored. If that result would be flagged, a **Send to Moderators** button posts a real review for it in the moderation logs channel, pinging the moderator role, so you can see exactly what moderators see. The person must not be in the server, which guarantees a test can never touch a member. The case is labelled as a test, nothing is deleted, nothing is sent to anyone, and resolving it takes no action. The suggested action follows the real account age, so an old account gets KICK and a new one BAN.
+
+### Configure
+
+Each setting is listed with its current value and a Change button. Discord does not fill channel and role pickers in direct messages, so Change opens a normal menu of the server's channels or roles, 25 at a time with Previous and Next. Trusted Users are entered by user ID or mention in a form. Then Save. Optional settings can stay empty. Everything is validated before it is saved, and the selected channels and roles must belong to the same server. Two forms cover the numeric settings and the notification wording. Credentials and infrastructure secrets can never be set from Discord.
+
+## Maintainer console
+
+The person who runs the bot can change the rules and limits and read the logs from Discord, without a restart and without touching the machine. The maintainer is set by `AUTOMOD_MAINTAINER_ID` in the environment, so it cannot be changed from Discord, and it is a different role from a server owner. Server owners never see the console.
+
+Send `automod` to the bot in a direct message. The maintainer gets the console instead of the owner panel. Unlike the owner panel, a console session stays open between clicks until it has been idle for about thirty minutes, then its controls are removed. Every click is checked against the maintainer ID again.
+
+| Screen | What it does |
+|---|---|
+| Status | Version, uptime, servers, open circuit breakers, actions paused by limits, last backup, sizes, queued notices, and what the updater last did. |
+| Rules | Add your own phrases to each detection category, or an Always Allow list that stops a false positive. They are added to the built in rules and apply to the very next message. |
+| Limits | Change how many of each action are allowed in a window, and the circuit breaker thresholds. Applies immediately. |
+| Logs | Recent log lines, newest first, with a filter for warnings and errors, paging, and a download of the log file. |
+| Changes | A record of every setting changed through Discord, by owners and by the maintainer. |
+| Servers | The usual owner panel for any server the maintainer owns. |
+
+The home screen also has an **Emergency Stop** button. One click stops everything: nothing is judged, deleted, muted, banned, kicked, posted, or sent, and review buttons that would act are refused. The stop is saved, so a restart does not clear it. Reading the server, counting messages, and this console keep working, and the button becomes **Resume**. Both are recorded in the audit trail.
+
+Phrases are plain words, at most 8 words and 60 characters, up to 100 per category. They are matched as whole words, ignoring case and styled letters, and are never treated as patterns. A bad line rejects the whole edit and tells you which line. Limits can be lowered freely and raised up to four times their default. A value of 0 switches that action off completely, which is the kill switch for it. The circuit breaker can be set from 1 to 100 flagged people per window. Nothing here can read or change the bot token, other credentials, or anything on the host.
+
+## Settings and defaults
+
+| Setting | Default | Notes |
+|---|---|---|
+| Moderation Logs Channel | none | Required. Where review requests and reminders are posted. |
+| Moderator Role | none | Required. Pinged on new cases and allowed to review. |
+| Exempt Roles | none | Their members are never judged and never moderated through a case. |
+| Exempt Channels | none | Messages there are not judged. Threads inherit from their parent channel. |
+| Promotional Channels | none | Places where commission advertising is allowed. |
+| Trusted Users | none | Never judged. |
+| Established member messages | 25 | Fewer known earlier messages than this makes someone a newcomer. |
+| Kick suggestion account age | 60 days | Newcomers with older accounts are suggested KICK, others BAN. |
+| Recently created account | 30 days | Recorded as context. Never decides anything by itself. |
+| Recently joined | 48 hours | Recorded as context. Never decides anything by itself. |
+| Monitor edits | on | Edited messages are judged like new ones. |
+| Monitor established members | on | Established members are still checked for clear, strong advertisements. |
+| Automatic Action | delete | What happens at once to a message where a newcomer clearly offers commissions as the seller: none, delete, or delete and mute. Moderators are alerted either way. Someone saying they commissioned something, showing art, or posting only an image is never deleted. |
+| Reminders | 1 hour and 24 hours | After detection, once each, never for resolved cases. |
+
+The staff and protected rules always apply. The server owner, bots, this bot, people with moderation permissions, the moderator role, exempt roles, and trusted users are never judged.
+
+### Muting
+
+A mute is Discord's own timeout, so there is no role to create and no channel permissions to set. The person cannot send messages, react, or speak anywhere for up to 28 days, which is the most Discord allows, or until a moderator resolves the case. The bot needs the Timeout Members permission, and Discord does not let anyone time out the owner, an administrator, or a member whose highest role is above the bot's. If a person is already timed out, the bot leaves that alone and never lifts it. A timeout that this bot applied is lifted when the case is closed as a warning, a false positive, or no action, and it is applied again if the person leaves and rejoins while the case is open.
+
+### Bot permissions
+
+Manage Messages, Timeout Members, Ban Members, and Kick Members. View Audit Log lets it name the moderator after a manual ban or kick, and without it those cases are recorded as resolved externally. In the logs channel it needs View Channel, Send Messages, and Read Message History. Administrator is not required. The Message Content and Server Members intents must be enabled for the application.
+
+### Notifications
+
+People can be told about outcomes by direct message. Closed direct messages never block moderation, and the delivery result is recorded. The wording is short on purpose and can be changed in Configure, under Notifications. Leave a notice empty to send nothing.
+
+| Notice | Sent by default | Default text |
+|---|---|---|
+| Ban | yes | You are being banned from the server for advertising. |
+| Kick | yes | You are being removed from the server for advertising. |
+| Warning | yes | Warning from the server: advertising is not allowed here. |
+| Mute | yes | You have been muted in the server. |
+| Flagged by mistake | yes | Your message was flagged by mistake. Sorry about that. |
+| Under review | no | Your message in the server is being reviewed by moderators. |
+
+The ban and kick notices are sent before the action, so they describe what is about to happen. The mistaken flag notice is only sent if the detection actually affected the person, meaning a message was deleted or a mute applied. Internal moderator reasons are never sent.
+
+## Application settings
+
+Read from the environment, or from a private file named by `AUTOMOD_ENV_FILE`. The real environment wins over the file.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `AUTOMOD_DISCORD_TOKEN` | required | The bot token. Never logged, stored in the database, or shown in Discord. |
+| `AUTOMOD_DATA_DIR` | `data` | Database, logs, backups, and the health file. A relative path stays relative. |
+| `AUTOMOD_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, or `ERROR`. |
+| `AUTOMOD_MAINTAINER_ID` | none | The maintainer, as a Discord user id. Receives update notices and is the only person who can use the maintainer console. Without it there is no console. |
+| `AUTOMOD_RETENTION_DAYS` | `365` | Resolved cases and their evidence are deleted after this long. Open cases are never deleted. |
+| `AUTOMOD_BACKUP_KEEP` | `14` | How many daily backups to keep. |
+
+A placeholder file is in `deploy/config/env.example`.
