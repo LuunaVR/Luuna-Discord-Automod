@@ -1,0 +1,16 @@
+flowchart LR
+    subgraph pc["Your PC"]
+        build["Build and Sign"]
+    end
+    subgraph github["GitHub"]
+        release["Release"]
+    end
+    subgraph pi["Your Raspberry Pi"]
+        direction TB
+        updater["Updater"]:::core --> health{"Healthy?"}
+        health -->|"Yes"| keep["Keep Update"]
+        health -->|"No"| rollback["Roll Back"]
+    end
+    pc --> github
+    github --> pi
+    classDef core fill:#7c3aed,stroke:#7c3aed,color:#ffffff,font-weight:bold

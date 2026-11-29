@@ -2,25 +2,12 @@
 
 AutoMod is a single Python process built on discord.py, with SQLite for storage. It has no web interface, no external AI, and no network access beyond Discord.
 
-```mermaid
-flowchart TB
-    subgraph Discord
-        GW["Gateway events<br/>messages, members, interactions"]
-        API["REST API"]
-    end
-    subgraph Bot["AutoMod process"]
-        EV["bot.py and events.py<br/>read what happens"] --> WF["workflow.py<br/>cases and actions"]
-        WF --> DET["detection.py<br/>rule engine"]
-        WF --> DB[("SQLite<br/>cases, counts, limits")]
-        WF --> GG["guard.py<br/>the only route to Discord"]
-        GG --> RL["ratelimit.py<br/>persisted caps"]
-        RL --> DB
-        GG --> DG["discord_gateway.py"]
-        AD["admin.py and console.py<br/>menus in direct messages"] --> WF
-    end
-    GW --> EV
-    DG --> API
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/overview-dark.png">
+  <img alt="Overview: a member posts an ad in the public channels, Luuna Discord AutoMod running on a Raspberry Pi reads and deletes it, and sends a review request to the moderator channels where moderators decide." src="assets/diagrams/overview-light.png">
+</picture>
+
+The bot is one program. It reads messages from Discord, decides, acts through a single guarded route, and keeps what it needs in a local database. Server owners and the maintainer manage it from direct messages with the bot.
 
 ## Layout
 
@@ -54,24 +41,6 @@ The bot token can be shared with other bots on the same servers. Discord deliver
 
 ## From message to resolution
 
-```mermaid
-sequenceDiagram
-    participant U as Newcomer
-    participant B as AutoMod
-    participant L as Logs channel
-    participant M as Moderator
-    U->>B: posts "my commissions are open"
-    B->>B: judge the message and save a case
-    B-->>U: message deleted (clear seller offers only)
-    B->>L: review message, pings the moderators
-    M->>L: presses Review and picks an action
-    L->>B: form submitted
-    B->>B: check both permissions and claim the case
-    B-->>U: short notice (optional)
-    B->>U: kick or ban, and remove their messages
-    B->>L: message updated as resolved
-```
-
 1. A message arrives. A cheap check using the strictest assumptions skips ordinary chat before any lookups happen.
 2. Exemptions are applied: bots, the owner, staff, trusted users, protected roles, and exempt or promotional channels.
 3. The engine decides. A newcomer is anyone with fewer than 25 known earlier messages. For a newcomer, any advertising or commission talk, or presenting their own art with a pointer to a profile or link, is reported. So is a first message that is only an image. Established members are only reported for a clear, strong advertisement. If history is not known yet, nobody is treated as new.
@@ -85,20 +54,7 @@ The suggested action for a newcomer is KICK if the Discord account is at least 6
 
 ## Case states
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    [*] --> pending: detection
-    pending --> resolving: a moderator submits
-    resolving --> resolved: Discord confirms
-    resolving --> pending: clean failure
-    pending --> resolved: handled outside the bot
-    resolved --> [*]
-    note right of resolving
-        An uncertain outcome stays here
-        and is reconciled with Discord
-    end note
-```
+A case is pending until a moderator submits a decision. It is then briefly resolving while Discord confirms the action, and then resolved. A clean failure returns it to pending so the moderator can try again. An uncertain outcome stays resolving and is reconciled with Discord later. A case that was handled outside the bot, such as a manual ban, goes straight to resolved.
 
 A person has at most one open case per server, and further evidence is attached to it. The same message never creates two cases, even if Discord delivers an event twice.
 

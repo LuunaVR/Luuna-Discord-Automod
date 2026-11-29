@@ -1,6 +1,8 @@
 # Luuna Discord AutoMod
 
-A moderation helper for Discord servers that spots unsolicited art commission advertising, keeps the evidence, deletes the clearest cases, and asks a human moderator to decide the rest. It never bans or kicks anyone on its own, runs on a Raspberry Pi, and uses no external AI service.
+Art spammers and bots are annoying, and they make up the vast majority of the people we remove from my community. A "my commissions are open, DM me" post could sit unnoticed for hours before a moderator saw it. I made this auto detection to catch them the moment they post, delete the obvious ones, and put everything my mods need in one message so they can get rid of the account in a click.
+
+It never bans or kicks anyone on its own, it runs on a Raspberry Pi, and it uses no external AI service.
 
 ![A commission ad is deleted at once, moderators get the evidence and a suggestion, and one review closes the case.](docs/assets/demo.gif)
 
@@ -8,7 +10,9 @@ A moderation helper for Discord servers that spots unsolicited art commission ad
 
 ## Why
 
-Servers that welcome artists attract a steady stream of drive-by "my commissions are open, DM me" posts from accounts that never talk about anything else. Spam bots already handle most of that, but the polite-looking ones slip through, and a moderator only sees them after someone complains. AutoMod notices them at once, leaves the decision to a person, and makes that decision a single click.
+My server welcomes artists, so it attracts a steady stream of drive-by advertisers: new accounts that post one polite-looking ad for their commissions and never talk about anything else. Other bots catch most of the obvious spam, but these slip through, and they used to stay up until someone noticed and pinged a mod.
+
+Now the ad is deleted right away, and the moderators get a single message with who it was, what they said, what the bot already did, and what it suggests. Making the call takes one click, so these accounts are gone in minutes instead of hours, and my mods spend their time on the community instead of cleaning up after spammers.
 
 ## What it does
 
@@ -22,20 +26,12 @@ Servers that welcome artists attract a steady stream of drive-by "my commissions
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A["New or edited message"] --> B{"Exempt?<br/>bots, staff, trusted users,<br/>exempt channels"}
-    B -- yes --> Z["Ignored"]
-    B -- no --> C{"Rule engine"}
-    C -- "nothing found" --> Z
-    C -- "advertising found" --> D[("Case saved first")]
-    D --> E["Clear seller offer from a newcomer:<br/>message deleted"]
-    D --> F["Review posted in the<br/>moderation logs channel"]
-    F --> G{"Moderator reviews"}
-    G --> H["Kick or ban,<br/>plus their messages removed"]
-    G --> I["Mute or warn"]
-    G --> J["No action or false positive"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/overview-dark.png">
+  <img alt="Overview: a member posts an ad in the public channels, Luuna Discord AutoMod running on a Raspberry Pi reads and deletes it, and sends a review request to the moderator channels where moderators decide." src="docs/assets/diagrams/overview-light.png">
+</picture>
+
+AutoMod reads each message in your public channels and deletes a clear seller offer from a newcomer. It then posts a review request in your moderation logs channel, where a moderator decides with one click: kick, ban, mute, warn or no action. The bot runs on one small machine such as a Raspberry Pi.
 
 ## See it
 

@@ -54,15 +54,27 @@ The GitHub workflows, the hooks, the publication gate, the release procedure and
 
 `requirements-ci.in` is the source of `requirements-ci.lock`, the hash pinned lock file for the tools that CI installs, which is currently only `pip-audit`.
 
-## Documentation images
+## Diagrams and images
 
-The pictures in the README are rendered from the bot's real message layouts with made up names and ids, not captured from Discord:
+Everything under `docs/assets` is a published file. Diagrams and pictures are pre-rendered images, never Mermaid blocks or text art, because GitHub puts an intrusive pan and zoom overlay on Mermaid and renders it badly in its mobile app.
+
+- **Diagrams** are high-level overviews. Their sources are the `.mmd` files in `docs/assets/diagrams`, and each one has a `-light.png` and a `-dark.png` next to it. The documents embed them with a `<picture>` tag that picks the dark version on a dark page, and the text after each diagram carries the detail. Labels are one to four words in Title Case, name things as a reader sees them, group parts by where they run, and highlight the product with the `core` class. Never put addresses, host names, paths or keys in a diagram. A test checks the labels, the alt text and that every source has both images.
+- **Screenshots and the demo clip** are renders of the bot's real message layouts with made up names and ids, never captures of a live system.
+- **Metadata** is stripped from every PNG and GIF by re-encoding it with ffmpeg, and a test parses the files and fails if anything but the basic image blocks remains.
+
+To render again, install the tools in git-ignored folders under `.local` and delete them afterwards:
 
 ```
-python tools/render_docs/build.py
+python -m venv .local/diagram-venv
+.local/diagram-venv/bin/python -m pip install playwright
+.local/diagram-venv/bin/python tools/render_docs/diagrams.py
+python -m venv .local/render-venv
+.local/render-venv/bin/python -m pip install pillow
+.local/render-venv/bin/python tools/render_docs/build.py
+.local/render-venv/bin/python tools/render_docs/media.py
 ```
 
-It needs Microsoft Edge for the screenshots and Pillow for the animation. Install Pillow in a throwaway virtual environment, never in the project's lock files. The output goes to `docs/assets`, and two runs produce identical files.
+Use `Scripts` instead of `bin` on Windows. The diagram script draws with Mermaid in the installed Microsoft Edge and downloads Mermaid once, checking it against a pinned SHA-256 value. The screenshot script also needs Edge, and the metadata script needs ffmpeg on the PATH. Playwright and Pillow are not project dependencies.
 
 ## Live testing
 

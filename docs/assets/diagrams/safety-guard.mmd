@@ -1,0 +1,9 @@
+flowchart LR
+    action["Bot Action"] --> stop
+    subgraph guard["Safety Guard"]
+        stop["Emergency Stop"] --> limits["Action Limits"]:::core
+        limits --> backoff["Discord Pushback"]
+    end
+    backoff -->|"Allowed"| discord["Discord"]
+    guard -.->|"Blocked"| refused["Refused"]
+    classDef core fill:#7c3aed,stroke:#7c3aed,color:#ffffff,font-weight:bold

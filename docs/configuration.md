@@ -9,19 +9,10 @@ All administration happens in a direct message with the bot. There are no slash 
 3. An owner of one server goes straight to that server's panel. An owner of several picks from a menu, with pages when there are more than 25.
 4. The panel shows status, permissions, configuration, database, and case counts, with three buttons: Recheck, Configure, and Test.
 
-```mermaid
-flowchart TD
-    DM["Send automod in a direct message"] --> W{"Who is asking?"}
-    W -- "the maintainer" --> C["Console<br/>Status, Rules, Limits, Logs, Changes,<br/>Emergency Stop, Servers"]
-    W -- "a server owner" --> S{"More than one server?"}
-    S -- yes --> P0["Pick a server"]
-    S -- no --> P["Server panel"]
-    P0 --> P
-    C -- "Servers" --> P0
-    P --> R["Recheck"]
-    P --> CF["Configure<br/>settings, Detection, Notifications, Save"]
-    P --> T["Test<br/>and Send to Moderators"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/menus-dark.png">
+  <img alt="Menus in the direct message with the bot: a server owner sees the Server Panel with Recheck, Configure and Test, and the maintainer sees the Console with Status, Rules, Limits, Logs, Changes and Emergency Stop." src="assets/diagrams/menus-light.png">
+</picture>
 
 A session is tied to one owner and one server and lives in a single message. Everything happens in that message, with Back buttons, so there is no need to send `automod` again for each task. Sending `automod` again edits the same message back to the start. A session ends after about thirty minutes of inactivity. Ownership is checked again on every click and every submitted form, so a transfer of ownership takes effect immediately. Review buttons in the moderation logs channel are separate and do not expire.
 

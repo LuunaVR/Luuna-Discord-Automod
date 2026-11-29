@@ -30,17 +30,10 @@ Everything that comes from Discord is untrusted: message text, names, filenames,
 
 Everything that acts on Discord is rate limited by one guard that nothing can bypass. Each deletion, ban, kick, mute or unmute, direct message, and posted or edited message first reserves a slot, and the slots are counted in the database before the action happens.
 
-```mermaid
-flowchart LR
-    A["Any action:<br/>delete, ban, kick, mute,<br/>direct message, post"] --> S{"Emergency Stop on?"}
-    S -- yes --> X["Refused"]
-    S -- no --> K{"Cap reached for this<br/>server, all servers<br/>or this person?"}
-    K -- yes --> X
-    K -- no --> B{"Backing off after<br/>Discord pushed back?"}
-    B -- yes --> X
-    B -- no --> R["Slot recorded<br/>in the database"]
-    R --> D["Call Discord"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/safety-guard-dark.png">
+  <img alt="Every bot action passes through the Safety Guard, which checks the Emergency Stop, the action limits and Discord pushback before anything reaches Discord, and refuses the action if any check blocks it." src="assets/diagrams/safety-guard-light.png">
+</picture>
 
 - **Hard caps, never queued.** When a limit is reached the action is refused and reported as a clean failure. It is not delayed, so a burst can never be released later. A tripped limit shows moderators a plain message with when to try again.
 - **They survive restarts.** The counts live in the database, so a crash loop cannot reset them. Concurrent callers cannot exceed a cap, because checking and recording happen in one transaction.
@@ -92,14 +85,7 @@ Moderation cases hold the original message, detection factors, matched phrases, 
 
 Nothing private belongs in Git, and the project checks that at every step instead of trusting anyone to remember.
 
-```mermaid
-flowchart LR
-    C["git commit"] --> H1["pre-commit hook:<br/>scan the staged files,<br/>check the author address"]
-    H1 --> H2["commit-msg hook:<br/>message rules"]
-    H2 --> P["git push"]
-    P --> H3["pre-push hook:<br/>scan the pushed commits<br/>and everything they reach"]
-    H3 --> CI["CI: the same scans,<br/>gitleaks, dependency audit"]
-```
+The same checks run on your own computer before a commit and a push, and again on GitHub. The steps are shown in [Workflows](workflows.md).
 
 - **The project scanner** (`tools/scan.py`) looks for bot tokens, GitHub tokens, private keys, webhook and invite links, credential assignments, email addresses, IPv4 and IPv6 addresses, MAC addresses, absolute paths on Windows, macOS and Linux, network share paths, and Discord identifiers. It prints only the file, the line and the rule, never the value.
 - **Private values stay private.** Every value in the untracked `.local/env` file, every rule in the untracked `.local/privacy-rules.txt`, and the account name and host name of the machine running the scan are forbidden everywhere. The project's own public names are removed from a line before the machine words are looked for.

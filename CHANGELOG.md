@@ -25,3 +25,12 @@ The first public release. Nothing has been published yet.
 - Signed releases, an automatic updater with health verification and rollback, systemd units, daily backups and retention.
 - A secret and privacy scanner for commits, pushes and the whole history, git hooks, gitleaks, and GitHub Actions workflows with pinned actions.
 - Documentation with diagrams, and pictures rendered from the bot's real message layouts.
+
+### Updated
+
+- Documentation diagrams are pre-rendered light and dark images, kept with their Mermaid sources, instead of Mermaid blocks.
+- Every documentation image is re-encoded without metadata.
+
+### Removed
+
+- Mermaid blocks in the README and the documents.

@@ -1,0 +1,15 @@
+flowchart LR
+    subgraph community["Public Channels"]
+        direction TB
+        member["Member"] -->|"Posts Ad"| chat["Chat Channels"]
+    end
+    subgraph host["Your Raspberry Pi"]
+        bot["Luuna Discord AutoMod"]:::core
+    end
+    subgraph team["Moderator Channels"]
+        direction TB
+        logs["Moderation Logs"] --> mods["Moderators"]
+    end
+    community <-->|"Reads and Deletes"| host
+    host -->|"Review Request"| team
+    classDef core fill:#7c3aed,stroke:#7c3aed,color:#ffffff,font-weight:bold

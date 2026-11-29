@@ -42,22 +42,10 @@ A systemd timer runs the updater every five minutes. To turn it on, put a fine g
 systemctl --user enable --now luuna-discord-automod-update.timer
 ```
 
-```mermaid
-flowchart TD
-    A["Newer stable release?"] -->|no| Z["Wait for the next pass"]
-    A -->|yes| B["Download to a staging folder"]
-    B --> C["Verify the signature<br/>and every file hash"]
-    C --> D["Build a new virtual environment"]
-    D --> E["Run the startup check<br/>on a copy of the database"]
-    E --> F["Back up, then switch the<br/>version pointer atomically"]
-    F --> G["Restart only the bot's service"]
-    G --> H{"Reports healthy<br/>on the new version?"}
-    H -->|yes| I["Keep it and tell the maintainer"]
-    H -->|no| J["Switch back, confirm the old<br/>version runs, tell the maintainer"]
-    C -->|fails| K["Discard it and never<br/>retry that release"]
-    D -->|fails| K
-    E -->|fails| K
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/release-and-update-dark.png">
+  <img alt="Release and update flow: a release is built and signed on your PC, published on GitHub, and installed by the updater on your Raspberry Pi, which keeps it if it is healthy and rolls back if not." src="assets/diagrams/release-and-update-light.png">
+</picture>
 
 For each pass, the updater:
 

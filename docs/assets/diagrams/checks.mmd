@@ -1,0 +1,12 @@
+flowchart LR
+    subgraph pc["Your PC"]
+        commit["Commit"] --> staged["Staged Scan"]
+        staged --> push["Push"]
+        push --> history["History Scan"]
+    end
+    subgraph github["GitHub"]
+        ci["CI Checks"]:::core
+        weekly["Weekly Audit"]
+    end
+    history --> ci
+    classDef core fill:#7c3aed,stroke:#7c3aed,color:#ffffff,font-weight:bold

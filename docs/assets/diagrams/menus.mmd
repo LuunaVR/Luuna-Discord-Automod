@@ -1,0 +1,29 @@
+flowchart LR
+    dm["Direct Message to Bot"]
+    subgraph owner["Server Owner Sees"]
+        panel["Server Panel"]:::core
+        recheck["Recheck"]
+        configure["Configure"]
+        test["Test"]
+    end
+    subgraph maintainer["Maintainer Sees"]
+        console["Console"]
+        status["Status"]
+        rules["Rules"]
+        limits["Limits"]
+        logs["Logs"]
+        changes["Changes"]
+        stop["Emergency Stop"]
+    end
+    dm -->|"Server Owner"| panel
+    dm -->|"Maintainer"| console
+    panel --> recheck
+    panel --> configure
+    panel --> test
+    console --> status
+    console --> rules
+    console --> limits
+    console --> logs
+    console --> changes
+    console --> stop
+    classDef core fill:#7c3aed,stroke:#7c3aed,color:#ffffff,font-weight:bold

@@ -119,17 +119,69 @@ def test_the_documented_action_limits_match_the_real_defaults():
     assert set(DEFAULT_POLICIES) == {kind for _, kind in rows}  # every limited kind is documented
 
 
-def test_every_diagram_in_the_documents_is_a_fenced_mermaid_block_and_no_text_art_is_used():
+DIAGRAMS = ROOT / "docs" / "assets" / "diagrams"
+SMALL_WORDS = {"of", "for", "to", "and", "or", "at", "in", "on", "the"}
+
+
+def test_no_mermaid_blocks_or_text_art_are_left_in_the_documents():
     for path in DOCS:
         text = body(path)
-        assert text.count("```mermaid") * 2 <= text.count("```"), path.name  # every block is closed
-        assert not re.search(r"[─-╿]|^\s*\+[-=]{3,}\+", text, re.M), f"{path.name} contains box drawing text art"
+        assert "```mermaid" not in text, f"{path.name} still has a Mermaid block, which GitHub renders with an intrusive overlay"
+        assert not re.search("[─-╿]|^\\s*\\+[-=]{3,}\\+|\\w\\s*(?:-->|==>|->>)\\s*\\w", text, re.M), (
+            f"{path.name} contains text art or arrow text")
+
+
+def picture_references(path):
+    text = body(path)
+    pictures = re.findall(r"<picture>(.*?)</picture>", text, re.S)
+    return [(re.search(r'srcset="([^"]+)"', p).group(1), re.search(r'src="([^"]+)"', p.split("<img", 1)[1]).group(1),
+             re.search(r'alt="([^"]*)"', p).group(1)) for p in pictures]
+
+
+def test_every_diagram_is_a_light_and_dark_picture_with_alt_text_that_exists():
+    used = set()
+    for path in DOCS:
+        for dark, light, alt in picture_references(path):
+            assert len(alt.split()) >= 6, f"{path.name}: the alt text of {light} is too short to describe the diagram"
+            for reference, theme in ((dark, "dark"), (light, "light")):
+                target = (path.parent / reference).resolve()
+                assert target.is_file(), f"{path.name} points to missing {reference}"
+                assert target.parent == DIAGRAMS and target.stem.endswith("-" + theme)
+                used.add(target.stem[: -len(theme) - 1])
+    sources = {p.stem for p in DIAGRAMS.glob("*.mmd")}
+    assert used == sources, "every diagram source is used, and every used diagram has its source next to the images"
+    for name in sources:
+        assert (DIAGRAMS / f"{name}-light.png").is_file() and (DIAGRAMS / f"{name}-dark.png").is_file()
+
+
+def test_diagram_labels_are_short_title_case_and_contain_nothing_private():
+    for source in DIAGRAMS.glob("*.mmd"):
+        text = source.read_text(encoding="utf-8")
+        labels = re.findall(r'\["([^"]+)"\]|\{"([^"]+)"\}|\|"([^"]+)"\|', text) + [(m, "", "") for m in re.findall(r'subgraph \w+\["([^"]+)"\]', text)]
+        assert labels, source.name
+        for label in ("".join(group) for group in labels):
+            words = label.replace("<br/>", " ").split()
+            assert 1 <= len(words) <= 4, f"{source.name}: '{label}' is not 1 to 4 words"
+            for word in words:
+                assert word in SMALL_WORDS or word[0].isupper() or word[0].isdigit(), f"{source.name}: '{label}' is not Title Case"
+        assert not re.search(r"\d+\.\d+\.\d+\.\d+|:\d{2,5}\b|[A-Za-z]:\\|/home/|https?://|@", text), source.name
 
 
 def test_documentation_images_exist_and_are_small():
     readme = body(ROOT / "README.md")
     images = re.findall(r"!\[[^\]]*\]\((docs/assets/[^)\s]+)\)", readme)
     assert len(images) >= 6
-    for image in images:
+    for image in images + [str(p.relative_to(ROOT)) for p in DIAGRAMS.glob("*.png")]:
         file = ROOT / image
         assert file.is_file() and file.stat().st_size < 400_000, image
+
+
+def test_images_carry_no_metadata():
+    import sys
+
+    sys.path.insert(0, str(ROOT / "tools" / "render_docs"))
+    import media
+
+    pictures = media.images(ROOT / "docs" / "assets")
+    assert len(pictures) >= 17
+    assert [problem for path in pictures for problem in media.problems(path)] == []

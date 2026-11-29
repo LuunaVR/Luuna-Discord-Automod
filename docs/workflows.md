@@ -6,18 +6,6 @@ This page covers the GitHub workflows, the local git hooks, the commit message r
 
 The workflows are in `.github/workflows`. Every external action is pinned to a full commit SHA and every workflow has read-only permissions and no secrets. A test fails the build if that changes.
 
-```mermaid
-flowchart LR
-    E["Push to main or<br/>pull request"] --> T["Tests<br/>Python 3.11 to 3.13"]
-    E --> S["Secret and privacy checks<br/>scanner on files and history,<br/>gitleaks, dependency audit"]
-    E --> L["Lint workflows"]
-    E --> D["Security workflow<br/>dependency audit, CodeQL"]
-    T --> B["Build validation<br/>install the archive and<br/>run the startup check"]
-    W["Every week"] --> S
-    W --> D
-    M["Started by hand"] --> RC["Release candidate<br/>test, scan and build<br/>an unsigned archive"]
-```
-
 | Workflow | Runs on | What it does |
 |---|---|---|
 | CI | Every push to `main` and every pull request | Runs the tests on Python 3.11, 3.12 and 3.13. Runs the project scanner on the files and on the full history, and gitleaks on both. Audits the pinned runtime dependencies. Lints the workflows with actionlint. Builds an unsigned validation archive and installs it the way the updater does. |
@@ -53,6 +41,13 @@ A commit message is a conventional `type: subject`, one lowercase line of at mos
 
 ## The publication gate
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/checks-dark.png">
+  <img alt="The privacy checks: a commit is scanned when it is staged, a push is scanned against the whole history, and GitHub runs its CI checks, with a weekly audit on top." src="assets/diagrams/checks-light.png">
+</picture>
+
+Nothing leaves your computer without two scans, and GitHub repeats them. The staged scan runs on every commit, the history scan runs on every push, CI runs on every push and pull request, and a weekly audit catches new advisories.
+
 `tools/scan.py` is the scanner behind the hooks and CI. It prints the file, the line and the rule, and never the value it found. It can be run by hand:
 
 | Command | Scans |
@@ -70,15 +65,7 @@ Some coding tools keep their own snapshot refs, such as `refs/agents/...`, in th
 
 ## Releases
 
-```mermaid
-flowchart LR
-    A["Update the changelog,<br/>tests and scans pass"] --> B["Build and sign on the<br/>maintainer's own computer"]
-    B --> C["Create a GitHub release<br/>with the archive and signature"]
-    C --> D["The updater on the host<br/>verifies and installs it"]
-    D --> E{"Healthy?"}
-    E -- yes --> F["Done"]
-    E -- no --> G["Rolled back automatically"]
-```
+A release is built and signed on your own computer, published on GitHub, and then installed by the updater on the host, which rolls back if the new version is not healthy. The flow is shown in [Deployment](deployment.md).
 
 Releases use semantic versions and are published by hand. To make one:
 
