@@ -79,7 +79,8 @@ def attachment_metadata(message: discord.Message) -> list[dict[str, Any]]:
     """Filename, size and type, plus Discord's own link when it has the expected shape.
 
     The bot never downloads or opens an attachment. The link is kept only so a moderator can look at an image
-    in their own browser for a while after the message is deleted. It is signed and expires, normally within a day.
+    in their own browser while the message is still in the server. Discord removes the file when the message is deleted,
+    and the link is signed and expires within about a day anyway.
     """
     found: list[dict[str, Any]] = []
     for a in message.attachments[:20]:
@@ -145,19 +146,28 @@ class DiscordGateway:
         if guild is None or not isinstance(channel, discord.TextChannel):
             return []
         after = datetime.fromtimestamp(since, tz=timezone.utc)
-        found: list[Any] = []
+        read: list[Any] = []
         try:
             async for message in channel.history(limit=RESCAN_LIMIT_PER_CHANNEL, after=after, oldest_first=True):
-                member = guild.get_member(message.author.id)
-                if member is None:
-                    continue
-                incoming = incoming_from_message(message, member=member)
-                if incoming is not None:
-                    found.append(incoming)
+                read.append(message)
+            # Members are not all kept in memory, and history only carries users, so the ones not known yet
+            # are asked for in groups. Asking also remembers them for the next channel. Anyone Discord does
+            # not return has left the server.
+            unknown = sorted({m.author.id for m in read if not m.author.bot and guild.get_member(m.author.id) is None})
+            for start in range(0, len(unknown), 100):
+                await guild.query_members(user_ids=unknown[start:start + 100], limit=100, cache=True)
         except (discord.Forbidden, discord.NotFound):
             return []  # this channel cannot be read after all, which says nothing about the others
         except (discord.HTTPException, aiohttp.ClientError, asyncio.TimeoutError):
             return None
+        found: list[Any] = []
+        for message in read:
+            member = guild.get_member(message.author.id)
+            if member is None:
+                continue
+            incoming = incoming_from_message(message, member=member)
+            if incoming is not None:
+                found.append(incoming)
         await asyncio.sleep(0.2)  # a gentle pace between channels
         return found
 
@@ -280,14 +290,15 @@ class DiscordGateway:
     async def _resolver_name(self, case: Case) -> str | None:
         if case.resolved_by is None:
             return None
-        guild = self._guild(case.guild_id)
-        member = guild.get_member(case.resolved_by) if guild else None
-        if member is None and guild is not None:
+        from .events import preferred_name  # imported here because events itself needs this module
+
+        user = self.client.get_user(case.resolved_by)
+        if user is None:
             try:
-                member = await guild.fetch_member(case.resolved_by)
+                user = await self.client.fetch_user(case.resolved_by)
             except Exception:
-                member = None
-        return member.display_name if member else None
+                return None
+        return preferred_name(user) or None  # the person's own display name, not the nickname a server gave them
 
     async def post_review(self, case: Case, *, ping: bool) -> tuple[Result, int | None]:
         channel = self._log_channel(case)
@@ -363,7 +374,7 @@ class DiscordGateway:
         return GuildStructure(
             frozenset(r.id for r in guild.roles), frozenset(c.id for c in guild.channels),
             roles=tuple((r.id, r.name) for r in sorted(guild.roles, key=lambda r: -r.position) if not r.is_default() and not r.managed),
-            channels=tuple((c.id, c.name, c.category.name if c.category else "") for c in guild.text_channels),
+            channels=pickable_channels(guild),
         )
 
     async def snapshot(self, guild_id: int, cfg: GuildConfig) -> GuildSnapshot:
@@ -399,6 +410,18 @@ class DiscordGateway:
             log_can_read_history=bool(log_perms and log_perms.read_message_history),
             channels=access,
         )
+
+
+def pickable_channels(guild: Any) -> tuple[tuple[int, str, str], ...]:
+    """Text and forum channels in the order the server shows them, grouped by category. Forum posts belong to their forum."""
+    found = []
+    for category, channels in guild.by_category():
+        for channel in channels:
+            if isinstance(channel, (discord.TextChannel, discord.ForumChannel)):
+                kind = "Forum" if isinstance(channel, discord.ForumChannel) else ""
+                where = category.name if category else ""
+                found.append((channel.id, channel.name, " in ".join(p for p in (kind, where) if p)))
+    return tuple(found)
 
 
 def _plain(value: str) -> str:
@@ -439,7 +462,13 @@ class DiscordHistorySource:
     async def page(self, channel_id: int, before_id: int, limit: int) -> list[PageMessage]:
         channel = self.client.get_channel(channel_id)
         if channel is None:
-            raise ScanBlocked("no_channel")
+            # An archived thread is not kept in memory, but it still has history to count, so ask Discord for it.
+            try:
+                channel = await self.client.fetch_channel(channel_id)
+            except discord.NotFound:
+                raise ScanBlocked("gone") from None
+            except discord.Forbidden:
+                raise ScanBlocked("no_access") from None
         out: list[PageMessage] = []
         try:
             async for message in channel.history(limit=limit, before=discord.Object(id=before_id)):

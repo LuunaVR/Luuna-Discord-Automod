@@ -264,3 +264,146 @@ async def test_ban_message_removal_is_clamped_to_what_discord_allows():
     for requested in (604800, 10**9, -5, 0):
         await gw.ban(1, 5, "reason", requested)
     assert seen == [604800, 604800, 0, 0]
+
+
+# A rescan reads people who are not kept in memory.
+class _History(discord.TextChannel):
+    def __init__(self, messages):
+        self._messages = messages
+
+    def history(self, **kwargs):
+        async def run():
+            for message in self._messages:
+                yield message
+
+        return run()
+
+
+class _Roster(FakeGuild):
+    """Only members already known are found by get_member. Asking for the rest remembers them."""
+
+    def __init__(self, channel, known, on_server):
+        super().__init__()
+        self.channel, self.known, self.on_server, self.asked = channel, dict(known), set(on_server), []
+
+    def get_channel(self, channel_id):
+        return self.channel
+
+    def get_member(self, user_id):
+        return self.known.get(user_id)
+
+    async def query_members(self, *, user_ids, limit, cache):
+        self.asked.append(list(user_ids))
+        for user_id in user_ids:
+            if user_id in self.on_server:
+                self.known[user_id] = SimpleNamespace(id=user_id)
+        return []
+
+
+async def test_a_rescan_asks_for_members_that_are_not_in_memory_and_skips_those_who_left(monkeypatch):
+    from automod import events
+
+    monkeypatch.setattr(events, "incoming_from_message", lambda message, member=None: (message.id, member.id))
+    sent = [SimpleNamespace(id=n, author=SimpleNamespace(id=who, bot=False)) for n, who in ((1, 10), (2, 20), (3, 10), (4, 30))]
+    sent.append(SimpleNamespace(id=5, author=SimpleNamespace(id=99, bot=True)))
+    guild = _Roster(_History(sent), known={30: SimpleNamespace(id=30)}, on_server={10, 20})
+    result = await gateway(guild=guild).messages_since(1, 1, 0)
+    assert guild.asked == [[10, 20]]  # one request, each person once, nobody already known and no bots
+    assert result == [(1, 10), (2, 20), (3, 10), (4, 30)]  # 99 is a bot, and anyone not found has left
+
+
+async def test_a_rescan_skips_people_who_have_left(monkeypatch):
+    from automod import events
+
+    monkeypatch.setattr(events, "incoming_from_message", lambda message, member=None: (message.id, member.id))
+    sent = [SimpleNamespace(id=1, author=SimpleNamespace(id=10, bot=False)), SimpleNamespace(id=2, author=SimpleNamespace(id=20, bot=False))]
+    guild = _Roster(_History(sent), known={}, on_server={20})
+    assert await gateway(guild=guild).messages_since(1, 1, 0) == [(2, 20)]
+
+
+# The channel picker lists everything a message can be posted in, grouped the way the server shows it.
+class _Text(discord.TextChannel):
+    def __init__(self, channel_id, name):
+        self.id, self.name = channel_id, name
+
+
+class _Forum(discord.ForumChannel):
+    def __init__(self, channel_id, name):
+        self.id, self.name = channel_id, name
+
+
+def test_the_channel_picker_includes_forum_channels_and_follows_the_servers_own_order():
+    pictures = SimpleNamespace(name="Pictures")
+    voice = SimpleNamespace(id=9, name="Lounge")  # not a text or forum channel
+    guild = SimpleNamespace(by_category=lambda: [
+        (None, [_Text(1, "rules")]),
+        (pictures, [_Forum(2, "art-share"), voice, _Text(3, "pics")]),
+    ])
+    assert dg.pickable_channels(guild) == ((1, "rules", ""), (2, "art-share", "Forum in Pictures"), (3, "pics", "Pictures"))
+
+
+# A moderator's name comes from the person, not from a nickname a server gave them.
+def test_the_preferred_name_is_the_display_name_then_the_username_and_never_the_server_nickname():
+    from automod.events import preferred_name
+
+    nicknamed = SimpleNamespace(display_name="Kelly doesnt shower", global_name="Kelly", name="kelly")
+    assert preferred_name(nicknamed) == "Kelly"
+    assert preferred_name(SimpleNamespace(display_name="Joke", global_name=None, name="kelly")) == "kelly"
+    assert preferred_name(SimpleNamespace(global_name="", name="")) == ""
+
+
+async def test_the_resolver_name_on_a_review_post_ignores_the_servers_nickname():
+    member = SimpleNamespace(display_name="Kelly doesnt shower", global_name="Kelly", name="kelly")
+    guild = SimpleNamespace(get_member=lambda i: member)
+    user = SimpleNamespace(global_name="Kelly", name="kelly", display_name="Kelly")
+    gw = dg.DiscordGateway(FakeClient(guild=guild, user=user), SimpleNamespace(get=lambda g: None))
+    case = SimpleNamespace(resolved_by=5, guild_id=1)
+    assert await gw._resolver_name(case) == "Kelly"
+    assert await gw._resolver_name(SimpleNamespace(resolved_by=None, guild_id=1)) is None
+
+
+# The history scan can read an archived thread, which is not kept in memory.
+class _Thread:
+    def __init__(self, messages):
+        self._messages = messages
+
+    def history(self, **kwargs):
+        async def run():
+            for message in self._messages:
+                yield message
+
+        return run()
+
+
+class _ScanClient:
+    def __init__(self, cached=None, fetched=None, error=None):
+        self._cached, self._fetched, self._error, self.fetches = cached, fetched, error, 0
+
+    def get_channel(self, channel_id):
+        return self._cached
+
+    async def fetch_channel(self, channel_id):
+        self.fetches += 1
+        if self._error:
+            raise self._error
+        return self._fetched
+
+
+def _human(message_id, author_id):
+    return SimpleNamespace(id=message_id, author=SimpleNamespace(id=author_id, bot=False), webhook_id=None, type=discord.MessageType.default)
+
+
+async def test_the_scan_asks_discord_for_a_thread_that_is_not_in_memory():
+    from automod.scanner import ScanBlocked
+
+    thread = _Thread([_human(30, 7), _human(20, 8)])
+    client = _ScanClient(fetched=thread)
+    page = await dg.DiscordHistorySource(client, None).page(5, 100, 50)
+    assert [(m.id, m.author_id, m.counts) for m in page] == [(30, 7, True), (20, 8, True)] and client.fetches == 1
+    cached = _ScanClient(cached=thread)
+    await dg.DiscordHistorySource(cached, None).page(5, 100, 50)
+    assert cached.fetches == 0  # a channel in memory is never fetched
+    for error, reason in ((http_error(discord.NotFound, 404), "gone"), (http_error(discord.Forbidden, 403), "no_access")):
+        with pytest.raises(ScanBlocked) as blocked:
+            await dg.DiscordHistorySource(_ScanClient(error=error), None).page(5, 100, 50)
+        assert blocked.value.reason == reason

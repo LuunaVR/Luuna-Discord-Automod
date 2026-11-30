@@ -77,10 +77,10 @@ def test_documented_defaults_match_the_code():
     from automod.detection import DetectionSettings
 
     d = DetectionSettings()
-    assert (d.established_message_count, d.kick_suggestion_account_days, d.recent_account_days, d.recent_join_hours) == (25, 60, 30, 48)
+    assert (d.established_message_count, d.kick_suggestion_account_days, d.recent_account_days, d.recent_join_hours) == (5, 60, 30, 48)
     assert DEFAULT_REMINDER_OFFSETS == (3600, 86400)
     text = body(ROOT / "docs" / "configuration.md")
-    for expected in ("| Established member messages | 25 |", "| Kick suggestion account age | 60 days |",
+    for expected in ("| Established member messages | 5 |", "| Kick suggestion account age | 60 days |",
                      "| Recently created account | 30 days |", "| Recently joined | 48 hours |", "1 hour and 24 hours"):
         assert expected in text
 

@@ -278,3 +278,30 @@ def test_skip_reason_is_validated(store):
             store.mark_skipped(GUILD, 1, bad, NOW)
     store.mark_skipped(GUILD, 1, "no_access", NOW)
     assert store.progress(GUILD).skipped == 1
+
+
+# Archived threads are not kept in memory, so they were once skipped. They are counted now, and the old skips get another turn.
+async def test_channels_skipped_for_not_being_in_memory_are_counted_on_the_next_run(store):
+    source = FakeSource({1: many([1], 5), 2: many([2], 7)}, blocked=set())
+    first = scanner(store, source)
+    await first.run(GUILD, NOW)
+    # Pretend an earlier version had skipped channel 2 for not being found in memory.
+    store._conn.execute("UPDATE scan_channels SET status = 'skipped', skip_reason = 'no_channel', cursor_id = NULL, counted = 0 WHERE channel_id = 2")
+    store._conn.execute("UPDATE author_activity SET message_count = 0 WHERE user_id = 2")
+    assert store.progress(GUILD).skipped == 1 and count_of(store, 2) == 0
+    summary = await scanner(store, source).run(GUILD, NOW)
+    assert summary.channels_done == 1 and summary.complete and count_of(store, 2) == 7
+    assert store.is_complete(GUILD)
+
+
+def test_requeueing_only_touches_the_one_reason_and_never_reopens_the_scan(store):
+    store.ensure_channels(GUILD, [1, 2, 3], NOW)
+    for channel, reason in ((1, "no_channel"), (2, "no_access"), (3, "gone")):
+        store.claim_next(GUILD, [c for c in (1, 2, 3) if c != channel])
+        store.mark_skipped(GUILD, channel, reason, NOW)
+    assert store.finish_if_complete(GUILD, NOW) and store.is_complete(GUILD)
+    assert store.requeue_skipped(GUILD, "no_channel") == 1
+    assert store.is_complete(GUILD)  # detection keeps working while the thread is counted
+    assert store.progress(GUILD).skipped == 2
+    with pytest.raises(ValueError):
+        store.requeue_skipped(GUILD, "Not Valid!")

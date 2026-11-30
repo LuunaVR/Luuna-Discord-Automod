@@ -1,4 +1,5 @@
 import asyncio
+import pathlib
 import sqlite3
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -824,3 +825,46 @@ async def test_a_test_case_review_shows_the_person_by_mention_and_id(env):
     assert f"<@{LEFT_USER}> ({LEFT_USER})" in body and "Test case." in body
     real = await flagged(env)
     assert f"<@{SPAMMER}> (" not in str(review_ui.build_review_view(real).to_components())
+
+
+# What Discord is told as the reason can reach the person, through the audit log and other bots, so it is plain words only.
+@pytest.mark.parametrize("action", ["BAN", "KICK"])
+async def test_a_kick_or_ban_gives_discord_a_plain_reason_naming_no_case_moderator_or_note(env, action):
+    case = await flagged(env)
+    assert (await env.svc.submit_review(G1, case.case_id, MODERATOR, action, "private note about this person")).status == "resolved"
+    from automod import workflow
+
+    assert [(k, r) for k, r in env.gw.reasons if k in ("ban", "kick")] == [(action.lower(), workflow.REMOVAL_REASONS[case.rule])]
+    for _, reason in env.gw.reasons:  # the automatic timeout, if there was one, is just as plain
+        assert not any(ch.isdigit() for ch in reason) and "AutoMod" not in reason and "moderator" not in reason.lower().replace("moderators", "")
+
+
+async def test_timeouts_and_their_removal_also_use_plain_reasons():
+    from automod import workflow
+
+    for reason in (workflow.TIMEOUT_REASON, workflow.REVIEW_DONE_REASON, workflow.REMOVAL_REASON):
+        assert not any(ch.isdigit() for ch in reason) and "AutoMod" not in reason and "case" not in reason.lower()
+
+
+def test_every_rule_has_a_short_plain_reason_for_a_kick_or_ban():
+    import re
+
+    from automod import workflow
+
+    source = (pathlib.Path(workflow.__file__).parent / "detection.py").read_text(encoding="utf-8")
+    rules = set(re.findall(r'\brule\s*=\s*"([a-z_]+)"', source))
+    assert rules >= {"strong_commission_ad", "newcomer_showcase_post", "newcomer_image_post"}
+    assert rules <= set(workflow.REMOVAL_REASONS), rules - set(workflow.REMOVAL_REASONS)  # a new rule needs its own wording
+    for reason in {*workflow.REMOVAL_REASONS.values(), workflow.REMOVAL_REASON, workflow.TIMEOUT_REASON, workflow.REVIEW_DONE_REASON}:
+        assert 1 <= len(reason.split()) <= workflow.REASON_MAX_WORDS
+        assert not any(ch.isdigit() for ch in reason) and "AutoMod" not in reason and "case" not in reason.lower()
+        assert reason.isprintable() and len(reason) <= 400
+
+
+def test_an_unknown_rule_falls_back_to_the_general_reason():
+    from types import SimpleNamespace
+
+    from automod import workflow
+
+    assert workflow.removal_reason(SimpleNamespace(rule="some_future_rule")) == "Unsolicited advertising"
+    assert workflow.removal_reason(SimpleNamespace(rule="newcomer_image_post")) == "Suspected spam: first message was only an image"

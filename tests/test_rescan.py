@@ -248,16 +248,16 @@ async def test_two_rescans_cannot_overlap():
 def test_the_rescan_screen_lists_candidates_with_untrusted_text_alone_and_offers_back_and_again():
     sid = "0123456789abcdef"
     report = RescanReport(40, 5, 2, (RescanCandidate(NEWBIE, PICS, 123456789012345678, "newcomer_showcase_post", "BAN",
-                                                      ("First message in the server.", "Posted in an art showcase channel."), "**hi** @everyone"),))
+                                                      ("First message in the server.", "Posted in an art showcase channel."), "**zzq** @everyone"),))
     payload = admin_ui.rescan_view(sid, G1, report).to_components()
     texts = [c["content"] for c in payload[0]["components"] if c["type"] == 10]
     body = "\n".join(texts)
     assert "**Checked:** 40 messages in 5 channels" in body and "**New Candidates:** 1" in body and "**Already Reported:** 2" in body
     assert f"<@{NEWBIE}> in <#{PICS}>" in body and "**Suggested:** BAN" in body and "Open Message" in body
-    assert any("hi" in t and "Suggested" not in t for t in texts) and not any("hi" in t and "Suggested" in t for t in texts)
+    assert any("zzq" in t and "Suggested" not in t for t in texts) and not any("zzq" in t and "Suggested" in t for t in texts)
     assert [b["label"] for b in payload[1]["components"]] == ["Rescan Again", "Back"]
     nothing = admin_ui.rescan_view(sid, G1, RescanReport(3, 1, 0)).to_components()
-    assert "Nothing new would be reported." in str(nothing)
+    assert "Nothing new to report." in str(nothing) and "Nothing was reported, deleted, muted or banned." in str(nothing)
     problem = admin_ui.rescan_view(sid, G1, RescanReport(problem="A rescan is already running.")).to_components()
     assert "already running" in str(problem)
     many = RescanReport(9, 1, 0, tuple(RescanCandidate(NEWBIE, PICS, i, "r", "BAN", ("x",), "t") for i in range(9)))
@@ -281,7 +281,7 @@ async def test_a_rescan_previews_the_signal_and_marks_it_as_not_live_yet():
     [found] = (await off.svc.rescan_recent(G1)).candidates
     assert found.rule == "newcomer_showcase_post" and found.live is False
     shown = str(admin_ui.rescan_view("0123456789abcdef", G1, RescanReport(1, 1, 0, (found,))).to_components())
-    assert "Not reported as it happens yet" in shown
+    assert "Not reported. Turn on Showcase Reports in Configure." in shown
     on = env(live=True)
     on.gw.history[PICS] = off.gw.history[PICS]
     [live_found] = (await on.svc.rescan_recent(G1)).candidates
@@ -336,3 +336,116 @@ async def test_reading_history_has_its_own_limit_and_never_uses_up_the_lookups_m
     assert reads.count(None) == 5  # the cap held, and the refusal is reported as "stopped early", never as an error
     assert (await gateway.get_member(G1, MODERATOR)).status != "unknown" or True
     assert guard.reserve("lookup", G1).allowed  # a moderator's lookups are untouched by a rescan
+
+
+# Why a rescan found nothing: the screen and the log say so.
+async def test_a_rescan_logs_a_summary_and_why_a_newcomers_image_post_did_not_match_without_any_text(caplog):
+    e = env(showcase=False)
+    secret_words = "hello nice to meet everyone"
+    e.gw.history[PICS] = [message(NEWBIE, secret_words, channel=PICS, message_id=base_id(1), name="Visible Name", images=IMAGE)]
+    e.gw.history[GENERAL] = [message(REGULAR, "good morning!", message_id=base_id(2))]
+    with caplog.at_level("INFO", logger="automod.workflow"):
+        report = await e.svc.rescan_recent(G1)
+    assert (report.showcase_channels, report.exempt, report.unknown_history) == (0, 0, 0)
+    lines = [r.getMessage() for r in caplog.records]
+    assert any(l.startswith("rescan: ") and "messages=2" in l and "showcase_channels=0" in l and "candidates=0" in l for l in lines)
+    miss = next(l for l in lines if l.startswith("rescan no match: "))
+    assert f"user={NEWBIE}" in miss and "in_showcase=False" in miss and "images=1" in miss and "earlier=0" in miss
+    assert secret_words not in "\n".join(lines) and "Visible Name" not in "\n".join(lines)  # ids and flags only
+
+
+async def test_a_rescan_counts_what_it_skipped_and_who_is_not_known_yet():
+    e = env()
+    e.gw.add_member(G1, MODERATOR, roles={MOD_ROLE}, position=10, ban_members=True)
+    e.gw.history[GENERAL] = [
+        IncomingMessage(guild_id=G1, channel_id=GENERAL, message_id=base_id(1), author=AuthorView(user_id=MODERATOR, is_staff=True), content="hi"),
+        message(NEWBIE, "hello", message_id=base_id(2)),
+    ]
+    e.svc.activity._conn.execute("DELETE FROM guild_scan")  # the scan is no longer complete, so a low count is not yet trusted
+    report = await e.svc.rescan_recent(G1)
+    assert report.exempt == 1 and report.unknown_history == 1 and report.showcase_channels == 1
+
+
+def test_the_rescan_screen_says_what_was_skipped_and_when_no_showcase_channel_is_set():
+    sid = "0123456789abcdef"
+    body = str(admin_ui.rescan_view(sid, G1, RescanReport(10, 3, 0, exempt=4, unknown_history=2)).to_components())
+    assert "Skipped: 4 from staff, bots or exempt channels, 2 from people whose history is not known yet." in body
+    assert "Art Showcase Channels is not set" in body
+    configured = str(admin_ui.rescan_view(sid, G1, RescanReport(10, 3, 0, showcase_channels=1)).to_components())
+    assert "Art Showcase Channels is not set" not in configured and "Skipped" not in configured
+
+
+# A rescan reports what it finds, the way a live message is reported, and never does more than that.
+async def test_a_rescan_reports_a_new_candidate_to_the_moderators_and_never_acts_on_anyone():
+    e = env(live=True)
+    e.gw.history[PICS] = [message(NEWBIE, OLDER, channel=PICS, message_id=base_id(1), images=IMAGE)]
+    report = await e.svc.rescan_recent(G1)
+    assert report.reported == 1 and [c.reported for c in report.candidates] == [True]
+    [case] = e.svc.cases.list_open(G1)
+    assert (case.user_id, case.channel_id, case.message_id) == (NEWBIE, PICS, base_id(1)) and not case.is_test
+    assert [r[0].case_id for r in e.gw.reviews] == [case.case_id]  # posted for review, like any other report
+    assert not set(e.gw.names()) & {"delete_message", "ban", "kick", "timeout_member", "send_dm", "dm"}
+    e.clock.t += RESCAN_COOLDOWN_SECONDS + 1
+    second = await e.svc.rescan_recent(G1)
+    assert second.reported == 0 and second.already_reported == 1 and second.candidates == ()  # never reported twice
+
+
+async def test_a_rescan_never_deletes_even_when_the_rule_would_delete_live():
+    e = env(live=True)
+    e.svc.configs.save(G1, GuildConfig(log_channel_id=LOGS, moderator_role_id=MOD_ROLE, showcase_channel_ids=frozenset({PICS}), showcase_live=True,
+                                        detection=DetectionSettings(automatic_action="delete_and_mute")), T)
+    e.gw.history[GENERAL] = [message(NEWBIE, "my commissions are open, dm me for prices", message_id=base_id(1))]
+    report = await e.svc.rescan_recent(G1)
+    assert report.reported == 1
+    assert not set(e.gw.names()) & {"delete_message", "timeout_member"}  # a rescan only ever posts the review
+
+
+async def test_a_rescan_holds_back_what_showcase_reports_has_not_been_turned_on_for():
+    e = env(live=False)
+    e.gw.history[PICS] = [message(NEWBIE, OLDER, channel=PICS, message_id=base_id(1), images=IMAGE)]
+    report = await e.svc.rescan_recent(G1)
+    assert report.reported == 0 and [c.live for c in report.candidates] == [False] and not e.svc.cases.list_open(G1)
+
+
+async def test_a_rescan_reports_each_person_once_oldest_first_and_stops_at_its_limit(monkeypatch):
+    from automod import workflow
+
+    e = env(live=True)
+    ad = "my commissions are open, dm me for prices"
+    e.gw.history[GENERAL] = [message(NEWBIE, ad, message_id=base_id(1)), message(NEWBIE, ad + " now", message_id=base_id(2)),
+                             message(TWO_POSTS, ad, message_id=base_id(3))]
+    report = await e.svc.rescan_recent(G1)
+    assert report.reported == 2 and len(e.svc.cases.list_open(G1)) == 2  # NEWBIE once, however many messages
+    assert [r[0].user_id for r in e.gw.reviews] == [NEWBIE, TWO_POSTS]  # in the order the messages were sent
+    capped = env(live=True)
+    monkeypatch.setattr(workflow, "RESCAN_REPORT_MAX", 1)
+    capped.gw.history[GENERAL] = [message(NEWBIE, ad, message_id=base_id(1)), message(TWO_POSTS, ad, message_id=base_id(2))]
+    result = await capped.svc.rescan_recent(G1)
+    assert result.reported == 1 and sorted(c.reported for c in result.candidates) == [False, True]
+    shown = str(admin_ui.rescan_view("0123456789abcdef", G1, result).to_components())
+    assert "Reported to the moderators." in shown and "Not reported this time. Run Rescan again." in shown
+
+
+async def test_a_rescan_reports_nothing_while_the_emergency_stop_is_on_or_monitoring_is_not_active():
+    e = env(live=True)
+    e.gw.history[PICS] = [message(NEWBIE, OLDER, channel=PICS, message_id=base_id(1), images=IMAGE)]
+
+    class Off:
+        def monitoring_active(self, g): return False
+        def destructive_allowed(self, g): return False
+
+    e.svc.health = Off()
+    assert "Monitoring is not active" in (await e.svc.rescan_recent(G1)).problem
+    e.svc.health = type("On", (), {"monitoring_active": lambda s, g: True, "destructive_allowed": lambda s, g: True})()
+    e.stopped["on"] = True
+    assert "Emergency Stop" in (await e.svc.rescan_recent(G1)).problem
+    assert not e.svc.cases.list_open(G1) and not e.gw.reviews
+
+
+async def test_a_rescan_does_not_count_toward_the_circuit_breaker():
+    e = env(live=True)
+    ad = "my commissions are open, dm me for prices"
+    e.gw.history[GENERAL] = [message(NEWBIE, ad, message_id=base_id(1))]
+    await e.svc.rescan_recent(G1)
+    assert not e.svc.breaker.is_open(G1)
+    assert e.svc.breaker.record_flag(G1, 999, T).is_open is False  # nothing was counted by the rescan, so one flag is still only one

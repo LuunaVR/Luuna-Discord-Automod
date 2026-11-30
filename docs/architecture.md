@@ -15,7 +15,7 @@ The bot is one program. It reads messages from Discord, decides, acts through a 
 |---|---|
 | `text.py` | Keeps three separate forms of every message: raw evidence, normalized text for detection, and escaped text for display. |
 | `detection.py` | The rule engine. Conditions over kinds of evidence, never word scores. Produces factors, phrases, and an explanation from templates. |
-| `activity.py`, `scanner.py` | Counts how many messages each person has posted, from a one time history scan plus live counting. Only author ids are stored. |
+| `activity.py`, `scanner.py` | Counts how many messages each person has posted, from a one time history scan of the last year plus live counting. The scan reads every channel the bot can see, including archived threads, which it asks Discord for because they are not kept in memory. Only author ids are stored. |
 | `cases.py`, `models.py`, `snowflake.py` | Case storage, evidence, restriction ownership, the operation journal, reminders, and reading creation times from Discord ids. |
 | `workflow.py` | Turns detections into cases and actions, handles reviews, external moderation, rejoins, reminders, test cases and recovery. |
 | `authority.py`, `exemptions.py` | Who may review, and who is never judged. |
@@ -43,7 +43,7 @@ The bot token can be shared with other bots on the same servers. Discord deliver
 
 1. A message arrives. A cheap check using the strictest assumptions skips ordinary chat before any lookups happen.
 2. Exemptions are applied: bots, the owner, staff, trusted users, protected roles, and exempt or promotional channels.
-3. The engine decides. A newcomer is anyone with fewer than 25 known earlier messages. For a newcomer, any advertising or commission talk, or presenting their own art with a pointer to a profile or link, is reported. So is a first message that is only an image. Established members are only reported for a clear, strong advertisement. If history is not known yet, nobody is treated as new.
+3. The engine decides. A newcomer is anyone with fewer than 5 known earlier messages. For a newcomer, any advertising or commission talk, or presenting their own art with a pointer to a profile or link, is reported. So is a first message that is only an image. Established members are only reported for a clear, strong advertisement. If history is not known yet, nobody is treated as new.
 4. The case is stored first. If it cannot be stored, nothing destructive happens.
 5. A review request is posted and the moderator role is pinged. If a newcomer is clearly offering commissions as the seller, such as saying their commissions are open, the message is also deleted, after permissions are verified just beforehand. Muting is not automatic unless the server chooses delete and mute. Someone saying they commissioned something, showing their art, or posting only an image is never deleted, only reported. Each step is journaled and recorded as succeeded, failed, or uncertain.
 6. Reminders follow at one hour and twenty four hours, once each, and never for a resolved case.

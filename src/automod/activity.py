@@ -156,6 +156,20 @@ class ActivityStore:
             (reason, int(now.timestamp()), guild_id, channel_id),
         )
 
+    def requeue_skipped(self, guild_id: int, reason: str) -> int:
+        """Give channels skipped for one reason another turn, after the cause was fixed. Returns how many.
+
+        The scan stays finished while they are counted, because their messages only add to what is already known.
+        """
+        if not _REASON.fullmatch(reason):
+            raise ValueError("invalid skip reason")
+        with _transaction(self._conn):
+            cursor = self._conn.execute(
+                "UPDATE scan_channels SET status = 'pending', skip_reason = NULL WHERE guild_id = ? AND status = 'skipped' AND skip_reason = ?",
+                (guild_id, reason),
+            )
+        return cursor.rowcount
+
     def release(self, guild_id: int, channel_id: int) -> None:
         """Return a claimed channel to the queue after a transient failure."""
         self._conn.execute(

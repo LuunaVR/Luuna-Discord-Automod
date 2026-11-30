@@ -112,7 +112,7 @@ def test_detection_modal_prefills_current_values_and_parses_valid_input():
     cfg = GuildConfig()
     payload = modals.detection_modal(SESSION, cfg).to_dict()
     defaults = {c["component"]["custom_id"]: c["component"].get("value") for c in payload["components"]}
-    assert defaults["established"] == "25" and defaults["kick_days"] == "60" and defaults["reminders"] == "1, 24"
+    assert defaults["established"] == "5" and defaults["kick_days"] == "60" and defaults["reminders"] == "1, 24"
     updates, errors = modals.parse_detection_values(
         {"established": ["40"], "kick_days": ["45.5"], "account_days": ["30"], "auto_action": ["delete and mute"], "reminders": ["1, 6, 24"]})
     assert not errors
@@ -302,3 +302,58 @@ def test_a_test_with_a_user_id_names_that_user_on_the_result_screen():
     assert "530000000000000099" in "\n".join(_flat(admin_ui.simulation_result_view(nothing, SESSION).to_components()))
     plain = SimulationOutcome(True, detected="art_commission_spam", automatic="DELETE", suggested="BAN")
     assert "**User:**" not in "\n".join(_flat(admin_ui.simulation_result_view(plain, SESSION).to_components()))
+
+
+# Channel menus that start with the likely channels and end with Show All Channels.
+@pytest.mark.parametrize(("name", "expected"), [
+    ("🎨┃art-share", True), ("fan-art", True), ("pics", True), ("Pictures", True), ("artwork", True), ("my-drawings", True),
+    ("𝓹𝓲𝓬𝓼", True), ("ｆａｎａｒｔ", True), ("art_gallery", True), ("oc-showcase", True),
+    ("general", False), ("party", False), ("heart-emotes", False), ("charts", False), ("cartoons", False), ("articles", False),
+    ("", False),
+])
+def test_art_channel_names_are_recognised_by_whole_words_not_by_chance_letters(name, expected):
+    words, stems, _ = admin_ui.SUGGESTIONS["showcase"]
+    assert admin_ui.looks_like(name, words, stems) is expected
+
+
+NAMED = GuildStructure(
+    frozenset(), frozenset(), roles=(),
+    channels=((1, "general", "Chat"), (2, "🎨┃art-share", "Community"), (3, "pics", "Community"), (4, "memes", "Chat"), (5, "off-topic", "Pictures")),
+)
+
+
+def _select(view):
+    return next(c for r in view.to_components() if r["type"] == 1 for c in r["components"] if c["type"] == 3)
+
+
+def test_a_channel_menu_lists_the_likely_channels_then_show_all_channels_as_its_last_option():
+    view, shown = admin_ui.picker_view(SESSION, "showcase", GuildConfig(), NAMED, {}, 0)
+    options = _select(view)["options"]
+    assert [o["value"] for o in options] == ["2", "3", "5", "all"]  # the category counts too, and Show All is always last
+    assert options[-1]["label"] == "Show All Channels" and shown == {2, 3, 5}
+    text = str(view.to_components())
+    assert "look like art and pictures" in text and "Likely Only" not in text
+
+
+def test_show_all_channels_lists_everything_in_pages_and_offers_a_way_back():
+    view, shown = admin_ui.picker_view(SESSION, "showcase", GuildConfig(), NAMED, {}, 0, show_all=True)
+    assert [o["value"] for o in _select(view)["options"]] == ["1", "2", "3", "4", "5"] and shown == {1, 2, 3, 4, 5}
+    labels = [b["label"] for r in view.to_components() if r["type"] == 1 for b in r["components"] if b["type"] == 2]
+    assert labels == ["Previous", "Next", "Clear", "Likely Only", "Done"]
+
+
+def test_a_server_with_no_likely_channel_goes_straight_to_the_full_list_and_other_menus_are_unchanged():
+    plain = GuildStructure(frozenset(), frozenset(), roles=(), channels=((1, "general", "Chat"), (4, "memes", "Chat")))
+    view, shown = admin_ui.picker_view(SESSION, "showcase", GuildConfig(), plain, {}, 0)
+    assert [o["value"] for o in _select(view)["options"]] == ["1", "4"] and "Show All" not in str(view.to_components())
+    logs, _ = admin_ui.picker_view(SESSION, "logs", GuildConfig(), NAMED, {}, 0)
+    assert [o["value"] for o in _select(logs)["options"]] == ["1", "2", "3", "4", "5"]  # a menu for one particular channel is not narrowed
+
+
+def test_a_narrowed_menu_pages_by_twenty_four_so_show_all_always_fits():
+    many = GuildStructure(frozenset(), frozenset(), roles=(), channels=tuple((n, f"art-{n}", "") for n in range(1, 31)))
+    first, shown = admin_ui.picker_view(SESSION, "showcase", GuildConfig(), many, {}, 0)
+    options = _select(first)["options"]
+    assert len(options) == 25 and options[-1]["value"] == "all" and len(shown) == 24
+    second, rest = admin_ui.picker_view(SESSION, "showcase", GuildConfig(), many, {}, 1)
+    assert len(_select(second)["options"]) == 7 and len(rest) == 6 and not (shown & rest)

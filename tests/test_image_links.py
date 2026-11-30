@@ -57,12 +57,15 @@ def test_the_details_note_links_images_but_never_other_files_and_rechecks_what_w
         {"name": "old.png", "size": 5, "content_type": "image/png"},                               # stored before links were kept
         {"name": "disguised.png", "size": 5, "content_type": "application/octet-stream", "url": GOOD},  # named like an image only
     ])
-    assert f"- [Open Image]({GOOD}) {textlib.escape_inline('piece.png', 80)} (1000 bytes)" in note
+    assert f"- [Open Image]({GOOD}) {textlib.escape_inline('piece.png', 80)} (1 KB)" in note
     assert note.count("Open Image") == 1 and "evil.test" not in note
     for plain in ("run.exe", "tampered.png", "old.png", "disguised.png"):
-        assert f"- {textlib.escape_inline(plain, 80)} (5 bytes)" in note
-    assert "never downloads images" in note and "about a day" in note
-    assert "never downloads" not in _attachments_note([{"name": "a.pdf", "size": 1, "content_type": "application/pdf", "url": GOOD}])
+        assert f"- {textlib.escape_inline(plain, 80)} (1 KB)" in note
+    assert "never downloads or keeps images" in note and "Look at the image before you resolve this case." in note
+    assert "stops working once the case is resolved" in note and "no longer available" not in note
+    done = _attachments_note([{"name": "piece.png", "size": 1000, "content_type": "image/png", "url": GOOD}], resolved=True)
+    assert "The image is no longer available" in done and "Look at the image before" not in done  # said plainly once a case is resolved
+    assert "never downloads or keeps" not in _attachments_note([{"name": "a.pdf", "size": 1, "content_type": "application/pdf", "url": GOOD}])
     assert _attachments_note([]) is None
 
 
@@ -95,3 +98,11 @@ def test_no_code_ever_fetches_saves_or_reads_an_attachment():
     for path in SRC.glob("*.py"):
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             assert not banned.search(line), f"{path.name}:{number} fetches or saves an attachment"
+
+
+@pytest.mark.parametrize(("size", "label"), [
+    (0, "0 KB"), (1, "1 KB"), (1000, "1 KB"), (1024, "1 KB"), (1025, "2 KB"), (233798, "229 KB"),
+    (1023 * 1024, "1023 KB"), (1023 * 1024 + 1, "1 MB"), (1024 * 1024, "1 MB"), (1024 * 1024 + 1, "2 MB"), (5_300_000, "6 MB"),
+])
+def test_file_sizes_are_rounded_up_to_a_whole_kb_or_mb(size, label):
+    assert textlib.file_size_label(size) == label

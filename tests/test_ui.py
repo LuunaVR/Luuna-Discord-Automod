@@ -181,7 +181,7 @@ def test_details_for_a_pending_case_has_no_resolution_section():
     payload = views[0].to_components()
     assert [item["type"] for item in payload] == [CONTAINER]  # ephemeral details have no ping and no buttons
     body = "\n".join(texts(payload))
-    for expected in ("## Moderation Details", "**Message Count:** 0", "**Detection Factors**", "- Recently created Discord account.",
+    for expected in ("## Moderation Details", "**Earlier Messages:** 0 (this was their first message)", "**Detection Factors**", "- Recently created Discord account.",
                      "- First message in the server.", "**Matched Phrases**", "**Original Message**", "**Detection Summary**",
                      "**Initial Action:** Deleted message and muted user.", "**Suggested Action:** BAN",
                      f"-# Detected on <t:{T}:f>"):
@@ -201,7 +201,7 @@ def test_details_for_a_resolved_case_appends_the_outcome():
 def test_details_unknown_values_are_honest():
     case = make_case(count=None)
     body = "\n".join(texts(ui.build_details_views(case, action_summary=None)[0].to_components()))
-    assert "**Message Count:** Unknown" in body
+    assert "**Earlier Messages:** Unknown" in body
 
 
 def test_details_reason_and_message_are_each_in_their_own_untrusted_component():
@@ -254,3 +254,20 @@ def test_unknown_timestamps_do_not_break_the_layout():
     header = ui.build_review_view(case).to_components()[0]["components"][0]["content"]
     assert "**Account Created:** Unknown" in header and "**Joined:** Unknown" in header
     assert case.status is CaseStatus.PENDING
+
+
+# The resolving moderator is shown by the name they chose for themselves, never by a server nickname, which a mention would show.
+def test_the_details_show_the_resolver_by_their_own_name_and_never_as_a_mention_when_it_is_known():
+    case = make_case(resolve=True)
+    body = "\n".join(texts(ui.build_details_views(case, action_summary=None, resolver_name="Kelly")[-1].to_components()))
+    assert "**Resolved By:** Kelly" in body and f"<@{MOD}>" not in body
+
+
+def test_the_resolver_falls_back_to_a_mention_only_when_no_name_is_known_and_the_name_is_escaped():
+    case = make_case(resolve=True)
+    plain = "\n".join(texts(ui.build_details_views(case, action_summary=None)[-1].to_components()))
+    assert f"**Resolved By:** <@{MOD}>" in plain
+    rude = "\n".join(texts(ui.build_details_views(case, action_summary=None, resolver_name="**@everyone** [x](http://e.example)")[-1].to_components()))
+    assert "@everyone" not in rude and r"\*\*" in rude and "](http" not in rude  # neutralised, so it cannot ping, format or link
+    outside = make_case(resolve=True, resolved_by=None)
+    assert "**Resolved By:** Not Identified" in "\n".join(texts(ui.build_details_views(outside, action_summary=None, resolver_name="Kelly")[-1].to_components()))

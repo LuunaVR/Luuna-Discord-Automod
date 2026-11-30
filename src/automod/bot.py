@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import aiohttp
 import discord
 
 from . import __version__, admin_ui, console_ui, db, ids, maintenance, modals, notices
@@ -30,7 +31,7 @@ from .detection import CUSTOM_CATEGORIES
 from .discord_gateway import DiscordGateway, DiscordHistorySource, classify
 from .guard import GuardedGateway
 from .ratelimit import ActionGuard
-from .events import could_be_flagged, image_count, incoming_from_message, is_user_message
+from .events import could_be_flagged, image_count, incoming_from_message, is_user_message, preferred_name
 from .health import HealthStore
 from .models import CaseStatus
 from .scanner import HistoryScanner
@@ -171,6 +172,16 @@ class AutoModClient(discord.Client):
             if counted:
                 self._count_live(message)
                 self.service.note_message(guild_id, message.author.id, message.channel.id, message.id)
+
+    async def _preferred_name(self, user_id: int) -> str | None:
+        """A person's own display name, never the nickname a server gave them."""
+        user = self.get_user(user_id)
+        if user is None:
+            try:
+                user = await self.fetch_user(user_id)
+            except (discord.HTTPException, aiohttp.ClientError, asyncio.TimeoutError):
+                return None
+        return preferred_name(user) or None
 
     def _count_live(self, message: discord.Message) -> None:
         guild_id = message.guild.id  # type: ignore[union-attr]
@@ -434,7 +445,8 @@ class AutoModClient(discord.Client):
                 return
             views = case_ui.build_details_views(
                 case, action_summary=describe_initial_actions(case.initial_actions),
-                attachments_note=_attachments_note(case.attachments),
+                attachments_note=_attachments_note(case.attachments, resolved=case.status is CaseStatus.RESOLVED),
+                resolver_name=await self._preferred_name(case.resolved_by) if case.resolved_by else None,
             )
             none = discord.AllowedMentions.none()
             await interaction.response.send_message(view=views[0], ephemeral=True, allowed_mentions=none)
@@ -489,7 +501,7 @@ class AutoModClient(discord.Client):
             guild_id = session.guild_id or 0
             view, shown = admin_ui.picker_view(
                 session.id, short, self.admin.current_config(guild_id), await self.admin.structure(guild_id),
-                session.pending, session.pick_page, notice,
+                session.pending, session.pick_page, notice, show_all=session.pick_all,
             )
             session.pick, session.pick_shown = short, shown
             await show(view)
@@ -521,8 +533,14 @@ class AutoModClient(discord.Client):
         elif action == "configure":
             await show_configure()
         elif action.startswith("pick_") and action[5:] in admin_ui.SETTINGS and admin_ui.SETTINGS[action[5:]][3] != "user":
-            session.pick_page = 0
+            session.pick_page, session.pick_all = 0, False
             await show_picker(action[5:])
+        elif action == "pick_suggested":
+            if session.pick is None:
+                await self._say(interaction, "Open a setting first.")
+                return
+            session.pick_page, session.pick_all = 0, False
+            await show_picker(session.pick)
         elif action in ("pick_prev", "pick_next"):
             if session.pick is None:
                 await self._say(interaction, "Open a setting first.")
@@ -551,6 +569,8 @@ class AutoModClient(discord.Client):
             else:
                 current = set(admin_ui.effective(self.admin.current_config(session.guild_id or 0), session.pending, key))
                 session.pending[key] = sorted((current - session.pick_shown) | chosen)
+            if admin_ui.SHOW_ALL in values and short in admin_ui.SUGGESTIONS:
+                session.pick_page, session.pick_all = 0, True  # the choices made so far are kept
             await show_picker(short)
         elif action == "trusted":
             current = admin_ui.effective(self.admin.current_config(session.guild_id or 0), session.pending, "trusted_user_ids")
@@ -889,7 +909,7 @@ _NOT_FOUND = object()
 REFUSED = object()  # returned instead of a message when a rate limit refused to send it
 
 
-def _attachments_note(attachments: list[dict[str, Any]]) -> str | None:
+def _attachments_note(attachments: list[dict[str, Any]], *, resolved: bool = False) -> str | None:
     """The attachments of a case. Images get an Open link to Discord's own file, which the bot itself never fetches."""
     if not attachments:
         return None
@@ -897,7 +917,7 @@ def _attachments_note(attachments: list[dict[str, Any]]) -> str | None:
     lines = []
     any_link = False
     for a in attachments[:10]:
-        label = f"{textlib.escape_inline(a.get('name', ''), 80)} ({int(a.get('size', 0))} bytes)"
+        label = f"{textlib.escape_inline(a.get('name', ''), 80)} ({textlib.file_size_label(int(a.get('size', 0)))})"
         link = textlib.discord_file_url(str(a.get("url", "")))  # checked again here, whatever was stored
         if link is not None and str(a.get("content_type") or "").lower().startswith("image/"):
             lines.append(f"- [Open Image]({link}) {label}")
@@ -906,7 +926,13 @@ def _attachments_note(attachments: list[dict[str, Any]]) -> str | None:
             lines.append(f"- {label}")
     note = "**Attachments**\n" + "\n".join(lines)
     if any_link:
-        note += "\n-# The bot never downloads images. These links come from Discord and normally stop working about a day after a message is deleted."
+        if resolved:
+            note += ("\n**The image is no longer available** if the message was deleted, which a kick or ban does. "
+                     "Discord removes the file with the message, so these links stop working once a case is resolved.")
+        else:
+            note += ("\n**Look at the image before you resolve this case.** A kick or ban deletes the message, "
+                     "and Discord removes the image with it for good, so the link stops working once the case is resolved.")
+        note += "\n-# The bot never downloads or keeps images. These links come straight from Discord."
     return note
 
 

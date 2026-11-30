@@ -115,6 +115,7 @@ class HistoryScanner:
         """Scan every readable channel. Safe to call again: finished channels are not repeated."""
         summary = ScanSummary()
         self._store.ensure_channels(guild_id, await self._source.channels(guild_id), now, lookback_days)
+        self._store.requeue_skipped(guild_id, "no_channel")  # archived threads once skipped for not being in memory
         claimed: set[int] = set()
 
         async def worker() -> None:

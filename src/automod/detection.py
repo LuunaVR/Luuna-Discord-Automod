@@ -48,7 +48,7 @@ class DetectionSettings:
 
     recent_account_days: float = 30
     recent_join_hours: float = 48
-    established_message_count: int = 25
+    established_message_count: int = 5
     # Newcomers whose account is at least this old get a KICK suggestion instead of BAN.
     kick_suggestion_account_days: float = 60
     monitor_edits: bool = True

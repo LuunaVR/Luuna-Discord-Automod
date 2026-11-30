@@ -326,7 +326,12 @@ async def test_unreadable_history_is_reported_as_blocked(bot, error):
     bot.client.get_channel = lambda channel_id: History(error=error)
     with pytest.raises(ScanBlocked):
         await DiscordHistorySource(bot.client, bot.counts).page(7, 100, 100)
-    bot.client.get_channel = lambda channel_id: None
+    bot.client.get_channel = lambda channel_id: None  # not in memory, so Discord is asked, and it says the channel is gone
+
+    async def gone(channel_id):
+        raise discord.NotFound(SimpleNamespace(status=404, reason="x"), "gone")
+
+    bot.client.fetch_channel = gone
     with pytest.raises(ScanBlocked):
         await DiscordHistorySource(bot.client, bot.counts).page(7, 100, 100)
 

@@ -40,6 +40,25 @@ log = logging.getLogger("automod.workflow")
 REASON_MAX = 500
 STALLED_AFTER_SECONDS = 120
 NO_ROLE = 0  # restrictions are Discord timeouts, which have no role to record
+# The reasons sent to Discord end up in the audit log, and other bots may pass them on to the person. So they are
+# plain words, never name a case, a moderator or a rule, and stay short.
+REASON_MAX_WORDS = 14
+REMOVAL_REASON = "Unsolicited advertising"  # for anything not listed below, such as a rule added later
+REMOVAL_REASONS = {
+    "strong_commission_ad": "Advertising art commissions here without permission",
+    "moderate_commission_ad": "Advertising art commissions here without permission",
+    "newcomer_commission_talk": "Advertising art commissions here without permission",
+    "newcomer_art_promotion": "Unsolicited self-promotion of artwork or services",
+    "newcomer_showcase_post": "Unsolicited self-promotion of your own artwork",
+    "newcomer_image_post": "Suspected spam: first message was only an image",
+}
+TIMEOUT_REASON = "Under review by moderators"
+REVIEW_DONE_REASON = "Review finished"
+
+
+def removal_reason(case: Case) -> str:
+    """What Discord is told when a case ends in a kick or ban, chosen from what was detected."""
+    return REMOVAL_REASONS.get(case.rule, REMOVAL_REASON)
 SECONDS_PER_DAY = 86400
 BAN_DELETE_SECONDS = 7 * SECONDS_PER_DAY  # the most Discord will remove when banning
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".heic")
@@ -80,6 +99,8 @@ class IncomingMessage:
 RESCAN_HOURS = 24
 RESCAN_COOLDOWN_SECONDS = 60
 RESCAN_KEPT = 50  # candidates kept in a report, which the screen shows only the first few of
+RESCAN_REPORT_MAX = 20  # reports one rescan posts to moderators, so a wide rule can never flood them
+RESCAN_LOGGED_MISSES = 40  # image posts by newcomers that did not match, written to the log for each rescan
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,12 +112,13 @@ class RescanCandidate:
     suggested: str
     factors: tuple[str, ...]
     content: str
-    live: bool = True  # False when only a rescan can show it, because live reports for it are off
+    live: bool = True  # False when it is not reported yet, because live reports for it are off
+    reported: bool = False  # a case was created and posted to the moderators by this rescan
 
 
 @dataclass(frozen=True, slots=True)
 class RescanReport:
-    """What a rescan of recent messages found. Nothing in it has been saved or acted on."""
+    """What a rescan of recent messages found, and how many of those it reported. It never deletes, mutes or bans."""
 
     messages: int = 0
     channels: int = 0
@@ -104,6 +126,10 @@ class RescanReport:
     candidates: tuple[RescanCandidate, ...] = ()
     stopped_early: bool = False
     problem: str = ""  # set when nothing was scanned
+    exempt: int = 0  # messages from staff, bots, allowed people and exempt channels
+    unknown_history: int = 0  # messages from people whose earlier activity is not known yet
+    showcase_channels: int = 0  # how many Art Showcase Channels are set
+    reported: int = 0  # cases this rescan created and posted to the moderators
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,17 +271,19 @@ class ModerationService:
         )
 
     async def rescan_recent(self, guild_id: int, *, hours: int = RESCAN_HOURS) -> RescanReport:
-        """Judge the last day of messages again with today's rules, to see what would be reported now.
+        """Judge the last day of messages again with today's rules, and report what is new to the moderators.
 
-        It only reads. It saves no case, deletes nothing, mutes nobody and posts nothing, so it is safe to run
-        whenever the detection rules change. Messages that already belong to a case, and people who already have
-        an open case, are counted but not listed again.
+        Each new find becomes a case and a review post, like a live report, but a rescan never deletes, mutes or
+        bans anyone, whatever the automatic action setting says. Messages that already belong to a case, and people
+        who already have an open case, are counted but not reported again.
         """
         cfg = self.configs.get(guild_id)
         if cfg is None or cfg.missing_required():
             return RescanReport(problem="Finish the configuration first.")
         if self._stopped():
             return RescanReport(problem="The Emergency Stop is on.")
+        if not self.health.monitoring_active(guild_id):
+            return RescanReport(problem="Monitoring is not active yet. Run Recheck first.")
         if guild_id in self._rescanning:
             return RescanReport(problem="A rescan is already running.")
         wait = RESCAN_COOLDOWN_SECONDS - (self.now() - self._last_rescan.get(guild_id, -RESCAN_COOLDOWN_SECONDS))
@@ -290,30 +318,65 @@ class ModerationService:
         newer: dict[int, list[int]] = {}
         for msg in messages:
             newer.setdefault(msg.author.user_id, []).append(msg.message_id)
-        candidates: list[RescanCandidate] = []
-        already = 0
+        found: list[tuple[IncomingMessage, int | None, Any, bool]] = []  # message, earlier count, detection, reportable
+        already = exempt = unknown = unmatched_logged = 0
+        users_listed: set[int] = set()
         for msg in sorted(messages, key=lambda m: m.message_id, reverse=True):
             if exempt_reason(msg.author, msg.channel_id, cfg, owner_id=owner_id, own_user_id=self.own_user_id,
                              parent_channel_id=msg.parent_channel_id):
+                exempt += 1
                 continue
             known = self.activity.prior_count(guild_id, msg.author.user_id, cfg.detection.established_message_count)
             if known is None:
-                continue  # not known yet, which never makes anyone a newcomer
+                unknown += 1  # not known yet, which never makes anyone a newcomer
+                continue
             from_here = sum(1 for other in newer[msg.author.user_id] if other >= msg.message_id)
             ctx = self._context(msg, cfg, max(0, known - from_here), now, preview=True)
             detection = evaluate(ctx, cfg.detection, automatic_allowed=False)
             if detection is None:
+                newcomer = ctx.prior_message_count is not None and ctx.prior_message_count < cfg.detection.established_message_count
+                if ctx.image_count and newcomer and unmatched_logged < RESCAN_LOGGED_MISSES:
+                    unmatched_logged += 1  # why a newcomer's image post was not matched, with no message text or names
+                    log.info(
+                        "rescan no match: guild=%s channel=%s message=%s user=%s earlier=%s images=%s in_showcase=%s "
+                        "stylized_name=%s text_chars=%s",
+                        guild_id, msg.channel_id, msg.message_id, msg.author.user_id, ctx.prior_message_count, ctx.image_count,
+                        ctx.in_showcase_channel, textlib.has_stylized_name(msg.display_name), len(msg.content),
+                    )
                 continue
             if (msg.channel_id, msg.message_id) in reported or msg.author.user_id in busy_users:
                 already += 1
                 continue
-            if len(candidates) < RESCAN_KEPT:
-                candidates.append(RescanCandidate(
-                    msg.author.user_id, msg.channel_id, msg.message_id, detection.rule, detection.suggested_action.value,
-                    tuple(f.label for f in detection.factors), msg.content,
-                    live=cfg.showcase_live or detection.rule != "newcomer_showcase_post",
-                ))
-        return RescanReport(len(messages), channels, already, tuple(candidates), stopped_early)
+            if msg.author.user_id in users_listed:
+                continue  # one report per person, for their most recent message
+            users_listed.add(msg.author.user_id)
+            found.append((msg, ctx.prior_message_count, detection, cfg.showcase_live or detection.rule != "newcomer_showcase_post"))
+
+        # Oldest first, so the moderators see the cases in the order the messages were sent. A report is never automatic:
+        # the detections above were judged with automatic actions off, so only the review message is posted.
+        posted: set[int] = set()
+        for msg, prior, detection, reportable in reversed(found):
+            if not reportable or len(posted) >= RESCAN_REPORT_MAX or self._stopped():
+                continue
+            recorded = await self._persist_and_post(msg, cfg, prior, detection, now)
+            if recorded is not None and recorded.outcome == "created":
+                posted.add(msg.message_id)
+        candidates = [
+            RescanCandidate(
+                msg.author.user_id, msg.channel_id, msg.message_id, detection.rule, detection.suggested_action.value,
+                tuple(f.label for f in detection.factors), msg.content, live=reportable, reported=msg.message_id in posted,
+            )
+            for msg, _, detection, reportable in found[:RESCAN_KEPT]
+        ]
+        report = RescanReport(len(messages), channels, already, tuple(candidates), stopped_early, exempt=exempt,
+                              unknown_history=unknown, showcase_channels=len(cfg.showcase_channel_ids), reported=len(posted))
+        log.info(
+            "rescan: guild=%s hours=%s messages=%s channels=%s exempt=%s unknown_history=%s already_reported=%s "
+            "candidates=%s reported=%s showcase_channels=%s showcase_live=%s stopped_early=%s",
+            guild_id, hours, len(messages), channels, exempt, unknown, already, len(candidates), len(posted),
+            len(cfg.showcase_channel_ids), cfg.showcase_live, stopped_early,
+        )
+        return report
 
     async def handle_message(self, msg: IncomingMessage) -> Recorded | None:
         if self._stopped():
@@ -336,8 +399,13 @@ class ModerationService:
         if detection is None:
             return None
 
+        return await self._persist_and_post(msg, cfg, prior, detection, now, ctx=ctx, count_toward_breaker=True)
+
+    async def _persist_and_post(self, msg: IncomingMessage, cfg: GuildConfig, prior: int | None, detection: Detection, now: int,
+                                *, ctx: MessageContext | None = None, count_toward_breaker: bool = False) -> Recorded | None:
+        """Save the case for a detection and post it to the moderators. A live message and a rescan both end up here."""
         try:
-            if self.cases.open_case_for_user(msg.guild_id, msg.author.user_id) is None:
+            if count_toward_breaker and ctx is not None and self.cases.open_case_for_user(msg.guild_id, msg.author.user_id) is None:
                 state = self.breaker.record_flag(msg.guild_id, msg.author.user_id, now)
                 if state.is_open:
                     if detection.automatic_actions:
@@ -418,7 +486,7 @@ class ModerationService:
             return "preexisting"
         result = await self._op(
             case, "add_mute",
-            lambda: self.gateway.timeout_member(case.guild_id, case.user_id, f"AutoMod case {case.case_id}"),
+            lambda: self.gateway.timeout_member(case.guild_id, case.user_id, TIMEOUT_REASON),
         )
         state = {Outcome.OK: RestrictionState.APPLIED, Outcome.FAILED: RestrictionState.FAILED,
                  Outcome.UNCERTAIN: RestrictionState.UNCERTAIN}[result.outcome]
@@ -624,18 +692,17 @@ class ModerationService:
     async def _execute(
         self, case: Case, action: Action, reviewer_id: int, cfg: GuildConfig, target: MemberLookup
     ) -> dict[str, Any]:
-        audit = f"AutoMod case {case.case_id}, reviewed by moderator {reviewer_id}"
         notification: dict[str, Any] = {"state": "not_sent"}
         if action is Action.BAN:
             notification = await self._notify(case, "ban", cfg)
             result = await self._op(
-                case, "ban", lambda: self.gateway.ban(case.guild_id, case.user_id, audit, BAN_DELETE_SECONDS)
+                case, "ban", lambda: self.gateway.ban(case.guild_id, case.user_id, removal_reason(case), BAN_DELETE_SECONDS)
             )
             _require(result, "ban")
             await self._remove_messages(case)  # also covers anything older than Discord's own seven day removal
         elif action is Action.KICK:
             notification = await self._notify(case, "kick", cfg)
-            result = await self._op(case, "kick", lambda: self.gateway.kick(case.guild_id, case.user_id, audit))
+            result = await self._op(case, "kick", lambda: self.gateway.kick(case.guild_id, case.user_id, removal_reason(case)))
             _require(result, "kick")
             await self._remove_messages(case)
         elif action is Action.MUTE:
@@ -644,7 +711,7 @@ class ModerationService:
                 raise (_StepFailed if word == "failed" else _StepUncertain)("mute")
             notification = await self._notify(case, "mute", cfg) if word in ("applied", "succeeded") else {"state": "not_sent"}
         else:
-            await self._remove_our_restriction(case, cfg, target, audit)
+            await self._remove_our_restriction(case, cfg, target)
             if action is Action.WARN:
                 notification = await self._notify(case, "warn", cfg)
             elif action is Action.FALSE_POSITIVE:
@@ -666,7 +733,7 @@ class ModerationService:
         state = {Outcome.OK: "delivered", Outcome.FAILED: "failed", Outcome.UNCERTAIN: "unknown"}[result.outcome]
         return {"state": state, "kind": kind}
 
-    async def _remove_our_restriction(self, case: Case, cfg: GuildConfig, target: MemberLookup, audit: str) -> None:
+    async def _remove_our_restriction(self, case: Case, cfg: GuildConfig, target: MemberLookup) -> None:
         """Remove the mute only if this system applied it. Other restrictions are never touched."""
         existing = self.cases.restriction(case.guild_id, case.case_id)
         if existing is None or existing[1] not in (RestrictionState.APPLIED, RestrictionState.UNCERTAIN, RestrictionState.INTENDED):
@@ -680,7 +747,7 @@ class ModerationService:
             self.cases.set_restriction(case.guild_id, case.case_id, role, RestrictionState.REMOVED, now)
             return
         result = await self._op(
-            case, "remove_mute", lambda: self.gateway.clear_timeout(case.guild_id, case.user_id, audit)
+            case, "remove_mute", lambda: self.gateway.clear_timeout(case.guild_id, case.user_id, REVIEW_DONE_REASON)
         )
         if result.ok:
             self.cases.set_restriction(case.guild_id, case.case_id, role, RestrictionState.REMOVED, self.now())
@@ -731,7 +798,7 @@ class ModerationService:
                 continue
             result = await self._op(
                 case, "reapply_mute",
-                lambda: self.gateway.timeout_member(guild_id, user_id, f"AutoMod case {case_id}: user rejoined"),
+                lambda: self.gateway.timeout_member(guild_id, user_id, TIMEOUT_REASON),
             )
             state = RestrictionState.APPLIED if result.ok else (
                 RestrictionState.FAILED if result.outcome is Outcome.FAILED else RestrictionState.UNCERTAIN)

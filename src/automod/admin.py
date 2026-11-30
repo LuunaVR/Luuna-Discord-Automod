@@ -67,6 +67,7 @@ class Session:
     maintainer: bool = False  # the console session, which stays open until it expires
     pick: str | None = None  # the setting whose picker is open
     pick_page: int = 0
+    pick_all: bool = False  # the picker shows every channel instead of only the likely ones
     pick_shown: frozenset[int] = frozenset()  # ids listed on the page being shown
     test_case: tuple[int, str] | None = None  # a tested user id and message that may be sent to moderators
     channel_id: int | None = None

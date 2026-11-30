@@ -90,6 +90,12 @@ def discord_file_url(url: str) -> str | None:
     return url if len(url) <= 900 and _DISCORD_FILE_URL.fullmatch(url) else None
 
 
+def file_size_label(size: int) -> str:
+    """A file size rounded up to a whole KB, or a whole MB from a megabyte on, such as 229 KB or 2 MB."""
+    kb = -(-max(0, int(size)) // 1024)
+    return f"{kb} KB" if kb < 1024 else f"{-(-int(size) // (1024 * 1024))} MB"
+
+
 def has_stylized_unicode(raw: str) -> bool:
     """True when NFKC folding changes visible letters (mathematical or fullwidth forms)."""
     sample = raw[:MAX_DETECTION_CHARS]

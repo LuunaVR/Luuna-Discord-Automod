@@ -33,6 +33,7 @@ class FakeGateway:
         self.present: dict[tuple[int, int], bool] = {}
         self.banned: set[tuple[int, int]] = set()
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.reasons: list[tuple[str, str]] = []  # what was sent to Discord as the reason for each action
         self.script: dict[str, list[Result | Exception]] = defaultdict(list)
         self.act = ActCheck(can_log=True, can_delete=True, can_mute=True)
         self.reviews: list[tuple[Case, bool]] = []
@@ -102,6 +103,7 @@ class FakeGateway:
 
     async def timeout_member(self, guild_id, user_id, reason) -> Result:
         result = self._next("timeout_member", (guild_id, user_id))
+        self.reasons.append(("timeout_member", reason))
         key = (guild_id, user_id)
         if result.ok and key in self.members:
             self.members[key] = MemberView(**{**_asdict(self.members[key]), "timed_out": True})
@@ -109,6 +111,7 @@ class FakeGateway:
 
     async def clear_timeout(self, guild_id, user_id, reason) -> Result:
         result = self._next("clear_timeout", (guild_id, user_id))
+        self.reasons.append(("clear_timeout", reason))
         key = (guild_id, user_id)
         if result.ok and key in self.members:
             self.members[key] = MemberView(**{**_asdict(self.members[key]), "timed_out": False})
@@ -120,6 +123,7 @@ class FakeGateway:
 
     async def ban(self, guild_id, user_id, reason, delete_message_seconds=0) -> Result:
         result = self._next("ban", (guild_id, user_id, delete_message_seconds))
+        self.reasons.append(("ban", reason))
         if result.ok:
             self.banned.add((guild_id, user_id))
             self.present[(guild_id, user_id)] = False
@@ -127,6 +131,7 @@ class FakeGateway:
 
     async def kick(self, guild_id, user_id, reason) -> Result:
         result = self._next("kick", (guild_id, user_id))
+        self.reasons.append(("kick", reason))
         if result.ok:
             self.present[(guild_id, user_id)] = False
         return result

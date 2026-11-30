@@ -530,14 +530,14 @@ async def test_sending_a_tested_message_to_moderators_posts_a_review(bot, admin)
     assert "Run a test" in again.response.calls[0][2]["content"]
 
 
-async def test_rescan_shows_progress_then_the_result_in_the_same_message_and_changes_nothing(bot, admin):
+async def test_rescan_shows_progress_then_the_result_in_the_same_message(bot, admin):
     session = await start_session(admin, guild=100000000000000001)
     event = admin_click(session, "rescan")
     await bot.client.on_interaction(event)
     assert event.response.names() == ["edit_message", "edit_original_response"]
     progress, result = (c[2]["view"].to_components() for c in event.response.calls)
     assert "Reading the last 24 hours" in str(progress) and not any(c["type"] == 1 for c in progress)  # nothing to click meanwhile
-    assert "Rescan Of The Last 24 Hours" in str(result) and "Nothing new would be reported." in str(result)
+    assert "Rescan Of The Last 24 Hours" in str(result) and "Nothing new to report." in str(result)
     assert [b["label"] for b in result[-1]["components"]] == ["Rescan Again", "Back"]
     assert not bot.svc.cases.list_open(100000000000000001) and not bot.gw.reviews
     again = admin_click(session, "rescan")  # a second press right away is refused kindly, not run
@@ -574,3 +574,79 @@ async def test_the_showcase_switch_is_staged_then_saved_like_any_other_setting(b
     await bot.client.on_interaction(admin_click(session, "toggle_live"))
     await bot.client.on_interaction(admin_click(session, "save"))
     assert admin.svc.current_config(100000000000000001).showcase_live is True
+
+
+async def test_every_channel_can_be_reached_and_chosen_by_paging_through_the_menu(bot, admin):
+    from test_admin import ROLES
+    from automod.admin import GuildStructure
+
+    rows = tuple((700000000000001000 + n, f"channel-{n}", "Chat") for n in range(60))
+    structure = GuildStructure(ROLES, frozenset(i for i, _, _ in rows), roles=(), channels=rows)
+
+    async def lots(guild_id):
+        return structure
+
+    admin.gw.guild_structure = lots
+    session = await start_session(admin, guild=100000000000000001)
+
+    def offered(event):
+        view = event.response.calls[0][2]["view"].to_components()
+        select = next(c for r in view if r["type"] == 1 for c in r["components"] if c["type"] == 3)
+        return [int(o["value"]) for o in select["options"]]
+
+    seen, last = [], None
+    first = admin_click(session, "pick_showcase")
+    await bot.client.on_interaction(first)
+    seen += offered(first)
+    for _ in range(2):
+        nxt = admin_click(session, "pick_next")
+        await bot.client.on_interaction(nxt)
+        assert nxt.response.names() == ["edit_message"]
+        last = offered(nxt)
+        seen += last
+    assert sorted(seen) == [i for i, _, _ in rows]  # 25, 25 and 10, with nothing missing and nothing repeated
+    chosen = admin_click(session, "cfg_showcase", values=[str(last[3])])  # a channel that is only on the third page
+    await bot.client.on_interaction(chosen)
+    assert chosen.response.names() == ["edit_message"] and session.pending["showcase_channel_ids"] == [last[3]]
+    back = admin_click(session, "pick_prev")
+    await bot.client.on_interaction(back)
+    earlier = offered(back)
+    again = admin_click(session, "cfg_showcase", values=[str(earlier[0])])  # a second choice on another page keeps the first
+    await bot.client.on_interaction(again)
+    assert session.pending["showcase_channel_ids"] == sorted([earlier[0], last[3]])
+
+
+async def test_show_all_channels_opens_the_full_list_and_keeps_what_was_already_chosen(bot, admin):
+    from test_admin import ROLES
+    from automod.admin import GuildStructure
+
+    rows = ((700000000000002001, "art-share", "Community"), (700000000000002002, "pics", "Community"),
+            (700000000000002003, "general", "Chat"), (700000000000002004, "memes", "Chat"))
+    structure = GuildStructure(ROLES, frozenset(i for i, _, _ in rows), roles=(), channels=rows)
+
+    async def named(guild_id):
+        return structure
+
+    admin.gw.guild_structure = named
+    session = await start_session(admin, guild=100000000000000001)
+
+    def options(event):
+        view = event.response.calls[0][2]["view"].to_components()
+        return [o["value"] for r in view if r["type"] == 1 for c in r["components"] if c["type"] == 3 for o in c["options"]]
+
+    opened = admin_click(session, "pick_showcase")
+    await bot.client.on_interaction(opened)
+    assert options(opened) == ["700000000000002001", "700000000000002002", "all"]
+    more = admin_click(session, "cfg_showcase", values=["700000000000002002", "all"])  # one choice and Show All together
+    await bot.client.on_interaction(more)
+    assert options(more) == [str(i) for i, _, _ in rows] and session.pending["showcase_channel_ids"] == [700000000000002002]
+    other = admin_click(session, "cfg_showcase", values=["700000000000002002", "700000000000002004"])  # a channel with an unrelated name
+    await bot.client.on_interaction(other)
+    assert session.pending["showcase_channel_ids"] == [700000000000002002, 700000000000002004]
+    back = admin_click(session, "pick_suggested")
+    await bot.client.on_interaction(back)
+    assert options(back) == ["700000000000002001", "700000000000002002", "all"]
+    assert session.pending["showcase_channel_ids"] == [700000000000002002, 700000000000002004]  # still chosen, though not listed now
+    forged = admin_click(session, "cfg_showcase", values=["700000000000002003"])  # not on the page being shown
+    await bot.client.on_interaction(forged)
+    assert 700000000000002003 not in session.pending["showcase_channel_ids"]

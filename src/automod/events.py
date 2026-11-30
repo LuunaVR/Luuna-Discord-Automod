@@ -45,6 +45,11 @@ def could_be_flagged(content: str, images: int = 0, display_name: str = "") -> b
     return evaluate(ctx) is not None
 
 
+def preferred_name(user: Any) -> str:
+    """The name a person chose for themselves: their display name, or their username. Never a nickname from one server."""
+    return str(getattr(user, "global_name", None) or getattr(user, "name", "") or "")
+
+
 def author_view(author: Any, *, member: Any | None = None) -> AuthorView:
     who = member if member is not None else author
     roles = getattr(who, "roles", None) or []

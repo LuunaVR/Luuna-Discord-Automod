@@ -7,6 +7,9 @@ disabled by the caller, so nothing here is reusable once its work is done.
 
 from __future__ import annotations
 
+import re
+import unicodedata
+
 import discord
 from discord import ui
 
@@ -110,6 +113,23 @@ SETTINGS: dict[str, tuple[str, str, bool, str]] = {
 }
 PICKER_PAGE = 25
 PICKER_NOUN = {"channel": "Channel", "role": "Role"}
+SHOW_ALL = "all"  # the last option of a narrowed menu, which opens the full list
+
+# Channels are named in many ways, so these menus first list only the channels whose name or category looks right,
+# and Show All Channels reaches the rest. Whole words are matched, and the longer stems match anything that starts with them.
+SUGGESTIONS: dict[str, tuple[frozenset[str], tuple[str, ...], str]] = {
+    "showcase": (
+        frozenset({"art", "arts", "pic", "pics", "fan", "fanart", "oc", "ocs"}),
+        ("pictur", "artwork", "artist", "illustrat", "draw", "sketch", "galler", "showcase", "creation", "creative",
+         "photo", "image", "design", "render", "doodle", "paint"),
+        "art and pictures",
+    ),
+    "promo": (
+        frozenset({"ad", "ads", "promo", "promos"}),
+        ("promot", "advert", "commission", "portfolio", "marketplace", "shop", "store", "selling", "hiring"),
+        "promotion and commissions",
+    ),
+}
 
 
 def effective(cfg: GuildConfig, pending: dict[str, object], key: str) -> list[int]:
@@ -192,20 +212,35 @@ def picker_items(structure: GuildStructure | None, kind: str) -> list[tuple[int,
     return [(i, n, "") for i, n in structure.roles]
 
 
-def picker_pages(total: int) -> int:
-    return max(1, -(-total // PICKER_PAGE))
+def looks_like(text: str, words: frozenset[str], stems: tuple[str, ...]) -> bool:
+    """Whether any word in a channel name or category is one of the words or starts with one of the stems."""
+    tokens = re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold())  # fancy letters fold to plain ones
+    return any(t in words or t.startswith(stems) for t in tokens)
+
+
+def picker_pages(total: int, size: int = PICKER_PAGE) -> int:
+    return max(1, -(-total // size))
 
 
 def picker_view(session_id: str, short: str, cfg: GuildConfig, structure: GuildStructure | None,
-                pending: dict[str, object], page: int, notice: str | None = None) -> tuple[ui.LayoutView, frozenset[int]]:
+                pending: dict[str, object], page: int, notice: str | None = None,
+                *, show_all: bool = False) -> tuple[ui.LayoutView, frozenset[int]]:
     """A normal menu of one page of channels or roles. Returns the view and the ids it offers."""
     label, key, single, kind = SETTINGS[short]
     items = picker_items(structure, kind)
-    pages = picker_pages(len(items))
+    hint = SUGGESTIONS.get(short)
+    likely = [i for i in items if looks_like(f"{i[1]} {i[2]}", *hint[:2])] if hint else []
+    narrowed = bool(likely) and not show_all
+    if narrowed:
+        items = likely
+    size = PICKER_PAGE - 1 if narrowed else PICKER_PAGE  # the last option of a narrowed menu is Show All Channels
+    pages = picker_pages(len(items), size)
     page = min(max(0, page), pages - 1)
-    chunk = items[page * PICKER_PAGE : (page + 1) * PICKER_PAGE]
+    chunk = items[page * size : (page + 1) * size]
     chosen = effective(cfg, pending, key)
     head = f"## {label}\n**Current:** {describe(chosen, kind, _names(structure, kind))}"
+    if narrowed:
+        head += f"\n-# Showing channels that look like {hint[2]}. Choose Show All Channels to see the rest."
     if pages > 1:
         head += f"\n-# Page {page + 1} of {pages}"
     if notice:
@@ -223,6 +258,8 @@ def picker_view(session_id: str, short: str, cfg: GuildConfig, structure: GuildS
             )
             for item_id, name, note in chunk
         ]
+        if narrowed:
+            options.append(discord.SelectOption(label="Show All Channels", value=SHOW_ALL, description="Every channel, a page at a time"))
         view.add_item(ui.ActionRow(ui.Select(
             custom_id=ids.admin_custom_id(f"cfg_{short}", session_id), options=options,
             placeholder=f"Select a {noun}" if single else f"Select {noun}s", min_values=0, max_values=1 if single else len(options),
@@ -233,6 +270,8 @@ def picker_view(session_id: str, short: str, cfg: GuildConfig, structure: GuildS
     row.add_item(_button("Previous", "pick_prev", session_id, disabled=page == 0))
     row.add_item(_button("Next", "pick_next", session_id, disabled=page >= pages - 1))
     row.add_item(_button("Clear", "pick_clear", session_id, disabled=not chosen))
+    if likely and show_all:
+        row.add_item(_button("Likely Only", "pick_suggested", session_id))
     row.add_item(_button("Done", "pick_back", session_id, primary=True))
     view.add_item(row)
     return view, frozenset(item_id for item_id, _, _ in chunk)
@@ -263,11 +302,11 @@ RESCAN_SHOWN = 6
 
 def rescan_progress_view() -> ui.LayoutView:
     return message_view("## Rescan", "Reading the last 24 hours of messages. This can take a minute.",
-                        "-# It only reads. Nothing is saved, deleted or reported.")
+                        "-# New finds are reported to the moderators. Nothing is deleted, muted or banned.")
 
 
 def rescan_view(session_id: str, guild_id: int, report: RescanReport) -> ui.LayoutView:
-    """What the current rules would report from the last 24 hours, beyond what is already reported."""
+    """What the current rules found in the last 24 hours beyond what was already reported, and what was reported now."""
     view = ui.LayoutView(timeout=None)
     box = ui.Container(accent_colour=ACCENT)
     if report.problem:
@@ -279,7 +318,17 @@ def rescan_view(session_id: str, guild_id: int, report: RescanReport) -> ui.Layo
             f"**Checked:** {report.messages} messages in {report.channels} channels",
             f"**Already Reported:** {report.already_reported}",
             f"**New Candidates:** {count}" + ("" if count < 50 else " or more"),
+            f"**Reported Now:** {report.reported}",
         ]
+        skipped = []
+        if report.exempt:
+            skipped.append(f"{report.exempt} from staff, bots or exempt channels")
+        if report.unknown_history:
+            skipped.append(f"{report.unknown_history} from people whose history is not known yet")
+        if skipped:
+            lines.append("-# Skipped: " + ", ".join(skipped) + ".")
+        if not report.showcase_channels:
+            lines.append("-# Art Showcase Channels is not set, so a first image post in an art channel cannot be matched. Set it in Configure.")
         if report.stopped_early:
             lines.append("-# A limit stopped the rescan early. Run it again in a minute for the rest.")
         box.add_item(ui.TextDisplay("\n\n".join(lines)))
@@ -287,7 +336,12 @@ def rescan_view(session_id: str, guild_id: int, report: RescanReport) -> ui.Layo
             box.add_item(ui.Separator())
             link = f"https://discord.com/channels/{guild_id}/{candidate.channel_id}/{candidate.message_id}"
             factors = "; ".join(textlib.sanitize_plain(f).rstrip(".") for f in candidate.factors[:6])
-            held = "" if candidate.live else "\n-# Not reported as it happens yet. Turn on Showcase Reports in Configure."
+            if candidate.reported:
+                held = "\n-# Reported to the moderators."
+            elif not candidate.live:
+                held = "\n-# Not reported. Turn on Showcase Reports in Configure."
+            else:
+                held = "\n-# Not reported this time. Run Rescan again."
             box.add_item(ui.TextDisplay(
                 f"<@{candidate.user_id}> in <#{candidate.channel_id}>\n"
                 f"**Suggested:** {candidate.suggested}  [Open Message]({link})\n-# {factors}{held}"
@@ -296,8 +350,11 @@ def rescan_view(session_id: str, guild_id: int, report: RescanReport) -> ui.Layo
         if count > RESCAN_SHOWN:
             box.add_item(ui.TextDisplay(f"-# And {count - RESCAN_SHOWN} more."))
         if not count:
-            box.add_item(ui.TextDisplay("Nothing new would be reported."))
-        box.add_item(ui.TextDisplay("-# Nothing was saved, deleted or reported."))
+            box.add_item(ui.TextDisplay("Nothing new to report."))
+        box.add_item(ui.TextDisplay(
+            "-# Reports are posted for review like any other case. Nothing was deleted, muted or banned."
+            if report.reported else "-# Nothing was reported, deleted, muted or banned."
+        ))
     view.add_item(box)
     return with_buttons(view, _button("Rescan Again", "rescan", session_id, primary=True), back_button(session_id))
 

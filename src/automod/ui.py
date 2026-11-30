@@ -63,6 +63,14 @@ def resolver_button_label(case: Case, resolver_name: str | None) -> str:
     return textlib.truncate(f"Resolved by {name}", MAX_BUTTON_LABEL)
 
 
+def _resolver_text(case: Case, resolver_name: str | None) -> str:
+    """The resolving moderator by their own display name. A mention would show the nickname a server gave them."""
+    if case.resolved_by is None:
+        return "Not Identified"
+    name = textlib.escape_inline(resolver_name or "", 80)
+    return name or f"<@{case.resolved_by}>"
+
+
 def _case_buttons(case: Case, resolver_name: str | None) -> ui.ActionRow:
     row = ui.ActionRow()
     if case.status is CaseStatus.RESOLVED:
@@ -165,14 +173,18 @@ def build_details_views(
     *,
     action_summary: str | None,
     attachments_note: str | None = None,
+    resolver_name: str | None = None,
 ) -> list[ui.LayoutView]:
     """Ephemeral details. The first view holds the case, any further views carry the rest of the evidence.
 
     The complete original message is never dropped. Long messages continue in follow up
     ephemeral views, so nothing is exposed in a public channel.
     """
+    # The messages they sent before this one, so a first message shows 0 and says so.
     count = "Unknown" if case.known_message_count is None else str(case.known_message_count)
-    head = f"## Moderation Details\n{_fields(case)}\n**Message Count:** {count}"
+    if case.known_message_count == 0:
+        count = "0 (this was their first message)"
+    head = f"## Moderation Details\n{_fields(case)}\n**Earlier Messages:** {count}"
     pieces = _chunks(case.original_content, DETAIL_CHUNK_CHARS)
 
     def container(*items: ui.Item) -> ui.Container:
@@ -208,7 +220,7 @@ def build_details_views(
         resolved_lines = [
             "**Resolution**",
             f"**Action Taken:** {case.action_taken.value if case.action_taken else 'Unknown'}",
-            f"**Resolved By:** {'<@%d>' % case.resolved_by if case.resolved_by else 'Not Identified'}",
+            f"**Resolved By:** {_resolver_text(case, resolver_name)}",
             f"**Resolution Method:** {case.resolution_method or 'Unknown'}",
         ]
         tail += [ui.Separator(), ui.TextDisplay("\n".join(resolved_lines))]
