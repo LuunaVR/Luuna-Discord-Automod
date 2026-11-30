@@ -34,7 +34,7 @@ from .events import could_be_flagged, image_count, incoming_from_message, is_use
 from .health import HealthStore
 from .models import CaseStatus
 from .scanner import HistoryScanner
-from .workflow import ModerationService, describe_initial_actions
+from .workflow import ModerationService, RescanReport, describe_initial_actions
 
 log = logging.getLogger("automod.bot")
 
@@ -54,6 +54,7 @@ CONFIG_KEYS = {
     "cfg_exempt_roles": ("exempt_role_ids", False),
     "cfg_exempt_channels": ("exempt_channel_ids", False),
     "cfg_promo": ("promo_channel_ids", False),
+    "cfg_showcase": ("showcase_channel_ids", False),
 }
 
 
@@ -67,6 +68,11 @@ def build_intents() -> discord.Intents:
     intents.message_content = True  # privileged: required to read advertisements
     intents.moderation = True  # bans and audit log events
     return intents
+
+
+def _name_of(message: discord.Message) -> str:
+    """The name the author shows in the server, for the cheap check before any lookups."""
+    return str(getattr(message.author, "display_name", "") or "")
 
 
 class AutoModClient(discord.Client):
@@ -144,7 +150,7 @@ class AutoModClient(discord.Client):
         message = payload.message
         if message.guild is None or not is_user_message(message) or not self.configs.get(message.guild.id):
             return
-        if not could_be_flagged(message.content or "", image_count(message)):
+        if not could_be_flagged(message.content or "", image_count(message), _name_of(message)):
             return
         await self._on_guild_message(message, is_edit=True)
 
@@ -152,7 +158,7 @@ class AutoModClient(discord.Client):
         guild_id = message.guild.id  # type: ignore[union-attr]
         counted = False
         try:
-            if could_be_flagged(message.content or "", image_count(message)) and self.configs.get(guild_id) is not None:
+            if could_be_flagged(message.content or "", image_count(message), _name_of(message)) and self.configs.get(guild_id) is not None:
                 member = await self._member_for(message) if isinstance(message.author, discord.User) else None
                 incoming = incoming_from_message(message, is_edit=is_edit, member=member)
                 if incoming is not None:
@@ -584,6 +590,20 @@ class AutoModClient(discord.Client):
             session.pending["templates"] = {**session.pending.get("templates", {}), **updates["templates"]}
             session.pending["template_enabled"] = {**session.pending.get("template_enabled", {}), **updates["template_enabled"]}
             await show_configure("Notification settings are ready. Select Save to apply them.")
+        elif action == "toggle_live":
+            current = bool(session.pending["showcase_live"]) if "showcase_live" in session.pending else \
+                self.admin.current_config(session.guild_id or 0).showcase_live
+            session.pending["showcase_live"] = not current
+            await show_configure()
+        elif action == "rescan":
+            guild_id = session.guild_id or 0
+            await show(admin_ui.rescan_progress_view())
+            try:
+                report = await self.service.rescan_recent(guild_id)
+            except Exception as exc:
+                log.error("rescan failed in guild %s: %s", guild_id, type(exc).__name__)
+                report = RescanReport(problem="The rescan could not finish. Try again in a minute.")
+            await interaction.edit_original_response(view=admin_ui.rescan_view(session.id, guild_id, report))
         elif action == "test":
             await interaction.response.send_modal(modals.simulation_modal(session.id))
         elif action == "test_modal":
@@ -870,12 +890,24 @@ REFUSED = object()  # returned instead of a message when a rate limit refused to
 
 
 def _attachments_note(attachments: list[dict[str, Any]]) -> str | None:
+    """The attachments of a case. Images get an Open link to Discord's own file, which the bot itself never fetches."""
     if not attachments:
         return None
     from . import text as textlib
-
-    lines = [f"- {textlib.escape_inline(a.get('name', ''), 80)} ({int(a.get('size', 0))} bytes)" for a in attachments[:10]]
-    return "**Attachments**\n" + "\n".join(lines)
+    lines = []
+    any_link = False
+    for a in attachments[:10]:
+        label = f"{textlib.escape_inline(a.get('name', ''), 80)} ({int(a.get('size', 0))} bytes)"
+        link = textlib.discord_file_url(str(a.get("url", "")))  # checked again here, whatever was stored
+        if link is not None and str(a.get("content_type") or "").lower().startswith("image/"):
+            lines.append(f"- [Open Image]({link}) {label}")
+            any_link = True
+        else:
+            lines.append(f"- {label}")
+    note = "**Attachments**\n" + "\n".join(lines)
+    if any_link:
+        note += "\n-# The bot never downloads images. These links come from Discord and normally stop working about a day after a message is deleted."
+    return note
 
 
 def database_path(settings: AppSettings) -> Path:

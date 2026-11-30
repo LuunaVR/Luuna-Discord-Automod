@@ -92,6 +92,17 @@ class CaseStore:
         ).fetchone()
         return _case(row) if row else None
 
+    def reported_since(self, guild_id: int, min_message_id: int) -> set[tuple[int, int]]:
+        """(channel id, message id) of every message that already belongs to a case, from a message id onward."""
+        rows = self._conn.execute(
+            "SELECT channel_id, message_id FROM case_evidence WHERE guild_id = ? AND message_id >= ?", (guild_id, min_message_id)
+        )
+        return {(r["channel_id"], r["message_id"]) for r in rows}
+
+    def open_case_user_ids(self, guild_id: int) -> set[int]:
+        rows = self._conn.execute("SELECT DISTINCT user_id FROM cases WHERE guild_id = ? AND status != 'resolved'", (guild_id,))
+        return {r["user_id"] for r in rows}
+
     def open_case_for_user(self, guild_id: int, user_id: int) -> Case | None:
         row = self._conn.execute(
             "SELECT * FROM cases WHERE guild_id = ? AND user_id = ? AND status != 'resolved'", (guild_id, user_id)

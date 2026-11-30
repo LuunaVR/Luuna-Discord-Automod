@@ -62,7 +62,7 @@ Everything under `docs/assets` is a published file. Diagrams and pictures are pr
 - **Screenshots and the demo clip** are renders of the bot's real message layouts with made up names and ids, never captures of a live system.
 - **Metadata** is stripped from every PNG and GIF by re-encoding it with ffmpeg, and a test parses the files and fails if anything but the basic image blocks remains.
 
-To render again, install the tools in git-ignored folders under `.local` and delete them afterwards:
+To render again, install the tools in git-ignored folders under `.local`. They can stay there for the next time, and deleting `.local/diagram-venv`, `.local/render-venv` and `.local/diagram-tools` removes them completely:
 
 ```
 python -m venv .local/diagram-venv
@@ -72,9 +72,10 @@ python -m venv .local/render-venv
 .local/render-venv/bin/python -m pip install pillow
 .local/render-venv/bin/python tools/render_docs/build.py
 .local/render-venv/bin/python tools/render_docs/media.py
+.local/render-venv/bin/python tools/render_docs/preview.py
 ```
 
-Use `Scripts` instead of `bin` on Windows. The diagram script draws with Mermaid in the installed Microsoft Edge and downloads Mermaid once, checking it against a pinned SHA-256 value. The screenshot script also needs Edge, and the metadata script needs ffmpeg on the PATH. Playwright and Pillow are not project dependencies.
+Use `Scripts` instead of `bin` on Windows. The diagram script draws with Mermaid in the installed Microsoft Edge and downloads Mermaid once, checking it against a pinned SHA-256 value. Give it names to draw only some diagrams, for example `diagrams.py menus`. `preview.py` puts each image on a white or a dark page so it can be checked by eye. The screenshot script also needs Edge, and the metadata script needs ffmpeg on the PATH. Playwright and Pillow are not project dependencies.
 
 ## Live testing
 

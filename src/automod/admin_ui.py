@@ -15,7 +15,8 @@ from . import text as textlib
 from .admin import GuildStructure, PanelData, SimulationOutcome
 from .config import GuildConfig
 from .health import Report
-from .ui import ACCENT, category_label
+from .ui import ACCENT, category_label, preview
+from .workflow import RescanReport
 
 MAX_OPTION_LABEL = 100
 
@@ -89,6 +90,7 @@ def panel_view(session_id: str, data: PanelData, *, disabled: bool = False, back
     row.add_item(_button("Recheck", "recheck", session_id, primary=True, disabled=disabled))
     row.add_item(_button("Configure", "configure", session_id, disabled=disabled))
     row.add_item(_button("Test", "test", session_id, disabled=disabled))
+    row.add_item(_button("Rescan", "rescan", session_id, disabled=disabled))
     if back:
         row.add_item(_button("Back", back, session_id, disabled=disabled))
     view.add_item(row)
@@ -103,6 +105,7 @@ SETTINGS: dict[str, tuple[str, str, bool, str]] = {
     "exempt_roles": ("Exempt Roles", "exempt_role_ids", False, "role"),
     "exempt_channels": ("Exempt Channels", "exempt_channel_ids", False, "channel"),
     "promo": ("Promotional Channels", "promo_channel_ids", False, "channel"),
+    "showcase": ("Art Showcase Channels", "showcase_channel_ids", False, "channel"),
     "trusted": ("Trusted Users", "trusted_user_ids", False, "user"),
 }
 PICKER_PAGE = 25
@@ -160,6 +163,11 @@ def configure_view(session_id: str, cfg: GuildConfig, *, structure: GuildStructu
         box.add_item(ui.Section(
             ui.TextDisplay(f"**{label}**\n{value}"), accessory=_button("Change", action, session_id, disabled=disabled)
         ))
+    live = bool(pending["showcase_live"]) if "showcase_live" in pending else cfg.showcase_live
+    box.add_item(ui.Section(
+        ui.TextDisplay("**Showcase Reports**\n" + ("On. New posts are reported as they happen." if live else "Off. Only a Rescan shows them.")),
+        accessory=_button("Turn Off" if live else "Turn On", "toggle_live", session_id, disabled=disabled),
+    ))
     if pending:
         box.add_item(ui.TextDisplay("-# You have unsaved changes. Select Save to apply them."))
     if notice:
@@ -248,6 +256,50 @@ def message_view(*lines: str) -> ui.LayoutView:
     view = ui.LayoutView(timeout=None)
     view.add_item(_box("\n\n".join(lines)))
     return view
+
+
+RESCAN_SHOWN = 6
+
+
+def rescan_progress_view() -> ui.LayoutView:
+    return message_view("## Rescan", "Reading the last 24 hours of messages. This can take a minute.",
+                        "-# It only reads. Nothing is saved, deleted or reported.")
+
+
+def rescan_view(session_id: str, guild_id: int, report: RescanReport) -> ui.LayoutView:
+    """What the current rules would report from the last 24 hours, beyond what is already reported."""
+    view = ui.LayoutView(timeout=None)
+    box = ui.Container(accent_colour=ACCENT)
+    if report.problem:
+        box.add_item(ui.TextDisplay(f"## Rescan\n{textlib.sanitize_plain(report.problem)}"))
+    else:
+        count = len(report.candidates)
+        lines = [
+            "## Rescan Of The Last 24 Hours",
+            f"**Checked:** {report.messages} messages in {report.channels} channels",
+            f"**Already Reported:** {report.already_reported}",
+            f"**New Candidates:** {count}" + ("" if count < 50 else " or more"),
+        ]
+        if report.stopped_early:
+            lines.append("-# A limit stopped the rescan early. Run it again in a minute for the rest.")
+        box.add_item(ui.TextDisplay("\n\n".join(lines)))
+        for candidate in report.candidates[:RESCAN_SHOWN]:
+            box.add_item(ui.Separator())
+            link = f"https://discord.com/channels/{guild_id}/{candidate.channel_id}/{candidate.message_id}"
+            factors = "; ".join(textlib.sanitize_plain(f).rstrip(".") for f in candidate.factors[:6])
+            held = "" if candidate.live else "\n-# Not reported as it happens yet. Turn on Showcase Reports in Configure."
+            box.add_item(ui.TextDisplay(
+                f"<@{candidate.user_id}> in <#{candidate.channel_id}>\n"
+                f"**Suggested:** {candidate.suggested}  [Open Message]({link})\n-# {factors}{held}"
+            ))
+            box.add_item(ui.TextDisplay(preview(candidate.content)))  # untrusted text sits alone in its own component
+        if count > RESCAN_SHOWN:
+            box.add_item(ui.TextDisplay(f"-# And {count - RESCAN_SHOWN} more."))
+        if not count:
+            box.add_item(ui.TextDisplay("Nothing new would be reported."))
+        box.add_item(ui.TextDisplay("-# Nothing was saved, deleted or reported."))
+    view.add_item(box)
+    return with_buttons(view, _button("Rescan Again", "rescan", session_id, primary=True), back_button(session_id))
 
 
 def recheck_view(report: Report, breaker_closed: bool, title: str = "Recheck Complete",

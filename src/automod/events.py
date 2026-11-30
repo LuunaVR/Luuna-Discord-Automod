@@ -30,7 +30,7 @@ def image_count(message: Any) -> int:
     return sum(1 for a in message.attachments if is_image(getattr(a, "content_type", None), getattr(a, "filename", None)))
 
 
-def could_be_flagged(content: str, images: int = 0) -> bool:
+def could_be_flagged(content: str, images: int = 0, display_name: str = "") -> bool:
     """Cheap check using the strictest assumptions (a brand new member).
 
     Anyone who could be flagged at all is flagged under these assumptions, so a message
@@ -38,7 +38,10 @@ def could_be_flagged(content: str, images: int = 0) -> bool:
     """
     if not content and not images:
         return False
-    ctx = MessageContext(content=content, account_age_days=0, joined_age_hours=0, prior_message_count=0, image_count=images)
+    ctx = MessageContext(
+        content=content, account_age_days=0, joined_age_hours=0, prior_message_count=0, image_count=images,
+        display_name=display_name, in_showcase_channel=True,
+    )
     return evaluate(ctx) is not None
 
 
@@ -75,4 +78,5 @@ def incoming_from_message(message: Any, *, is_edit: bool = False, member: Any | 
         joined_at=_unix(getattr(who, "joined_at", None)),
         is_edit=is_edit,
         parent_channel_id=getattr(channel, "parent_id", None),
+        display_name=str(getattr(who, "display_name", "") or ""),
     )

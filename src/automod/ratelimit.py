@@ -57,6 +57,7 @@ DEFAULT_POLICIES: Final[dict[str, Policy]] = {
     "owner_notice": Policy((Limit(3, 3600),), (Limit(6, 3600),)),
     "admin_reply": Policy((), (Limit(30, 600),), (Limit(6, 600),)),
     "lookup": Policy((Limit(90, 60),), (Limit(120, 60),)),
+    "history": Policy((Limit(120, 60),), (Limit(200, 60),)),  # reading one channel for a rescan
     "review_submit": Policy((Limit(30, 60),), (), (Limit(10, 60),)),
     "interaction": Policy((), (Limit(300, 60),), (Limit(20, 60),)),  # button and form spam from one person
 }

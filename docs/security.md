@@ -16,7 +16,7 @@ Everything that comes from Discord is untrusted: message text, names, filenames,
 - Component and modal ids are parsed with strict patterns against a fixed list of actions. Case ids are checked against the database, in the same server, and against the message the click came from.
 - Detection patterns are bounded and the input is length capped, and the test suite includes pathological inputs and fuzzing for both the sanitizer and the engine.
 - Logs replace control characters, redact anything shaped like a token or authorization header, record exceptions by type only, and rotate so they cannot fill the disk.
-- Attachments are never downloaded or opened. Only filename, size, and type are kept, and the expiring signed URLs are not stored.
+- Attachments are never downloaded, opened or copied by the bot. It keeps the filename, size and type, and Discord's own link to an image when the link has the exact expected shape: https, Discord's file host, and nothing that could break out of a Markdown link. A moderator opens the link in their own browser from the private Details view, so the image never reaches the machine the bot runs on or the logs channel. The links are signed and normally stop working about a day after a message is deleted, so a review has about a day. A test fails the build if any code fetches, saves or reads an attachment.
 
 ## Authority and concurrency
 
@@ -56,6 +56,7 @@ Everything that acts on Discord is rate limited by one guard that nothing can by
 | Posted or edited message | 15 per minute, 120 per hour | 30 per minute, 240 per hour | none |
 | Owner notice | 3 per hour | 6 per hour | none |
 | Member and ban lookups | 90 per minute | 120 per minute | none |
+| Message history reads for a rescan | 120 per minute | 200 per minute | none |
 | Review submissions | 30 per minute | none | 10 per minute |
 | Direct message replies | none | 30 per 10 minutes | 6 per 10 minutes |
 | Button and form clicks | none | 300 per minute | 20 per minute |
@@ -79,7 +80,7 @@ Because it controls rules and safety limits, treat the maintainer ID like a key.
 
 ## What is stored
 
-Moderation cases hold the original message, detection factors, matched phrases, account and join times, attachment metadata, actions taken, the moderator and their reason, and notification results. Message counts hold only user ids and totals. The history scan keeps only author ids. Message text arrives from Discord as part of each response but is never stored or examined by the scan. Resolved cases are deleted after the retention period. The data directory is private to the account that runs the bot, backups are created with mode 0600, and nothing from a production database belongs in Git, a release, or a test.
+Moderation cases hold the original message, detection factors, matched phrases, account and join times, attachment names, sizes, types and Discord's links, actions taken, the moderator and their reason, and notification results. Message counts hold only user ids and totals. The history scan keeps only author ids. Message text arrives from Discord as part of each response but is never stored or examined by the scan. Resolved cases are deleted after the retention period. The data directory is private to the account that runs the bot, backups are created with mode 0600, and nothing from a production database belongs in Git, a release, or a test.
 
 ## Keeping secrets and personal data out of the repository
 

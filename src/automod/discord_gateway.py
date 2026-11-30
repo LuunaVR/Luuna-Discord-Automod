@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import aiohttp
 import discord
 
+from . import text as textlib
 from . import ui
 from .activity import ActivityStore
 from .admin import GuildStructure
@@ -27,6 +28,9 @@ from .scanner import PageMessage, ScanBlocked
 from .workflow import describe_initial_actions
 
 log = logging.getLogger("automod.discord")
+
+# The most recent messages one channel can contribute to a rescan.
+RESCAN_LIMIT_PER_CHANNEL = 500
 
 # Discord's longest timeout. A mute lasts until a moderator resolves the case or this runs out.
 TIMEOUT_DAYS = 28
@@ -72,11 +76,19 @@ def is_staff(member: discord.Member) -> bool:
 
 
 def attachment_metadata(message: discord.Message) -> list[dict[str, Any]]:
-    """Filename, size and type only. URLs are signed and expiring, so they are not stored."""
-    return [
-        {"name": a.filename[:200], "size": a.size, "content_type": (a.content_type or "")[:100]}
-        for a in message.attachments[:20]
-    ]
+    """Filename, size and type, plus Discord's own link when it has the expected shape.
+
+    The bot never downloads or opens an attachment. The link is kept only so a moderator can look at an image
+    in their own browser for a while after the message is deleted. It is signed and expires, normally within a day.
+    """
+    found: list[dict[str, Any]] = []
+    for a in message.attachments[:20]:
+        item: dict[str, Any] = {"name": a.filename[:200], "size": a.size, "content_type": (a.content_type or "")[:100]}
+        link = textlib.discord_file_url(getattr(a, "url", "") or "")
+        if link is not None:
+            item["url"] = link
+        found.append(item)
+    return found
 
 
 class DiscordGateway:
@@ -111,6 +123,43 @@ class DiscordGateway:
             except (discord.HTTPException, aiohttp.ClientError, asyncio.TimeoutError):
                 return MemberLookup("unknown")
         return MemberLookup("present", member_view(member))
+
+    async def text_channel_ids(self, guild_id: int) -> list[int]:
+        guild = self._guild(guild_id)
+        if guild is None:
+            return []
+        me = guild.me
+        found = []
+        for channel in guild.text_channels:
+            allowed = channel.permissions_for(me)
+            if allowed.view_channel and allowed.read_message_history:
+                found.append(channel.id)
+        return found
+
+    async def messages_since(self, guild_id: int, channel_id: int, since: int) -> list[Any] | None:
+        """Read only. People who have left the server are skipped, because nothing can be done about them."""
+        from .events import incoming_from_message  # imported here because events itself needs this module
+
+        guild = self._guild(guild_id)
+        channel = guild.get_channel(channel_id) if guild is not None else None
+        if guild is None or not isinstance(channel, discord.TextChannel):
+            return []
+        after = datetime.fromtimestamp(since, tz=timezone.utc)
+        found: list[Any] = []
+        try:
+            async for message in channel.history(limit=RESCAN_LIMIT_PER_CHANNEL, after=after, oldest_first=True):
+                member = guild.get_member(message.author.id)
+                if member is None:
+                    continue
+                incoming = incoming_from_message(message, member=member)
+                if incoming is not None:
+                    found.append(incoming)
+        except (discord.Forbidden, discord.NotFound):
+            return []  # this channel cannot be read after all, which says nothing about the others
+        except (discord.HTTPException, aiohttp.ClientError, asyncio.TimeoutError):
+            return None
+        await asyncio.sleep(0.2)  # a gentle pace between channels
+        return found
 
     async def can_act(self, guild_id: int, channel_id: int, log_channel_id: int) -> ActCheck:
         """A fresh, non destructive permission check made immediately before acting."""

@@ -7,11 +7,11 @@ All administration happens in a direct message with the bot. There are no slash 
 1. The owner of a server sends the single word `automod`. Capitalization and surrounding spaces do not matter, anything else is ignored.
 2. Only the actual owner gets a response. Administrator permission is not enough. Anyone else is ignored without any reply.
 3. An owner of one server goes straight to that server's panel. An owner of several picks from a menu, with pages when there are more than 25.
-4. The panel shows status, permissions, configuration, database, and case counts, with three buttons: Recheck, Configure, and Test.
+4. The panel shows status, permissions, configuration, database, and case counts, with four buttons: Recheck, Configure, Test, and Rescan.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/menus-dark.png">
-  <img alt="Menus in the direct message with the bot: a server owner sees the Server Panel with Recheck, Configure and Test, and the maintainer sees the Console with Status, Rules, Limits, Logs, Changes and Emergency Stop." src="assets/diagrams/menus-light.png">
+  <img alt="Menus in the direct message with the bot: a server owner sees the Server Panel with Recheck, Configure, Test and Rescan, and the maintainer sees the Console with Status, Rules, Limits, Logs, Changes and Emergency Stop." src="assets/diagrams/menus-light.png">
 </picture>
 
 A session is tied to one owner and one server and lives in a single message. Everything happens in that message, with Back buttons, so there is no need to send `automod` again for each task. Sending `automod` again edits the same message back to the start. A session ends after about thirty minutes of inactivity. Ownership is checked again on every click and every submitted form, so a transfer of ownership takes effect immediately. Review buttons in the moderation logs channel are separate and do not expire.
@@ -27,6 +27,10 @@ Runs every health check again. If the circuit breaker is open, it closes only wh
 Opens a form for a sample message, the account age in days, the days since joining, and the number of previous messages. It runs the real detection engine and shows what would be detected, the factors, the automatic action, and the suggested action. It never deletes, mutes, warns, pings, creates a case, or changes any statistics.
 
 The form also takes an optional **User ID**, such as someone you already banned. The account age comes from the id itself, which works even for people who left or were banned, and the message count comes from the history scan, so the three number fields are ignored. If that result would be flagged, a **Send to Moderators** button posts a real review for it in the moderation logs channel, pinging the moderator role, so you can see exactly what moderators see. The person must not be in the server, which guarantees a test can never touch a member. The case is labelled as a test, nothing is deleted, nothing is sent to anyone, and resolving it takes no action. The suggested action follows the real account age, so an old account gets KICK and a new one BAN.
+
+### Rescan
+
+Reads the last 24 hours of messages again and judges each one with the current rules, as it would have been judged when it was sent, to show what would be reported now that is not already reported. Use it after a change to the rules or the settings, or to check a post that slipped through. It lists up to six new candidates with who posted, where, a link, the reason and the suggested action, and says how many more there are. It only reads. It saves no case, deletes nothing, mutes nobody and posts nothing, and nothing it reads is stored. Messages that already belong to a case and people who already have an open case are counted but not listed again. It reads at most 500 messages per channel under its own history limit, so it cannot starve the lookups moderators need, skips a channel the bot is not allowed to read, and waits a minute between runs. If a limit stops it early the screen says so and shows what it found.
 
 ### Configure
 
@@ -60,6 +64,8 @@ Phrases are plain words, at most 8 words and 60 characters, up to 100 per catego
 | Exempt Roles | none | Their members are never judged and never moderated through a case. |
 | Exempt Channels | none | Messages there are not judged. Threads inherit from their parent channel. |
 | Promotional Channels | none | Places where commission advertising is allowed. |
+| Art Showcase Channels | none | Where people post their own art. A newcomer's first message there is reported for review if it includes an image and talks about their own work, such as "one of my older pieces", or if their display name is made of stylized letters and decorations. It is never deleted automatically. A Rescan always shows what it would find, and new posts are only reported as they happen once Showcase Reports is on. |
+| Showcase Reports | off | Turns the showcase signal on for new messages. While it is off, only a Rescan shows what it would find, so you can try it on the last 24 hours before it affects anything. |
 | Trusted Users | none | Never judged. |
 | Established member messages | 25 | Fewer known earlier messages than this makes someone a newcomer. |
 | Kick suggestion account age | 60 days | Newcomers with older accounts are suggested KICK, others BAN. |

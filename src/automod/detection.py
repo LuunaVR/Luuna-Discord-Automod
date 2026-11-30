@@ -72,6 +72,10 @@ class MessageContext:
     # Number of image attachments on the message. An image with no text as someone's first
     # message is reported for review, because that is how some promotion avoids saying anything.
     image_count: int = 0
+    # The display name the author shows in the server, and whether the message is in a channel the owner set
+    # aside for people to show their own art. Both only support a decision and never make one alone.
+    display_name: str = ""
+    in_showcase_channel: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,7 +199,8 @@ _DISCUSSION = (
 # saying "commissions open", and it is only acted on for newcomers.
 _SHOWCASE = (
     r"\b(?:i|i've|ive)\s+(?:just\s+)?(?:drew|made|created|designed|painted|finished|illustrated|sketched)\b",
-    r"\b(?:my|our)\s+(?:new\s+|latest\s+|recent\s+|first\s+)?(?:art|artwork|drawings?|illustrations?|pieces?|work|designs?|oc|ocs|characters?|emotes?|models?|commissions?|portfolio|style)\b",
+    r"\b(?:my|our)\s+(?:(?:new|latest|recent|first|older|old|earlier|previous|other|favou?rite)\s+)?(?:art|artwork|drawings?|illustrations?|pieces?|work|designs?|oc|ocs|characters?|emotes?|models?|commissions?|portfolio|style)\b",
+    r"\b(?:one|some|a few)\s+of\s+my\s+(?:\w+\s+)?(?:art|artworks?|pieces?|works?|drawings?|illustrations?|designs?|paintings?|characters?)\b",
     r"\b(?:check out|check|see|view|visit|look at)\s+(?:out\s+)?my\b",
     r"\b(?:new|latest|recent|fresh)\s+(?:art|artwork|drawing|illustration|piece|commission|design)\b",
     r"\bart\s+(?:by me|i made|i drew)\b",
@@ -254,6 +259,9 @@ _LABELS = {
     "pointer": "Points readers to a profile or external page.",
     "mitigating": "Wording that suggests reporting, requesting, or discussing artwork.",
     "stylized": "Stylized Unicode text.",
+    "stylized_name": "Stylized display name.",
+    "showcase_channel": "Posted in an art showcase channel.",
+    "image": "Includes an image.",
 }
 
 
@@ -354,6 +362,8 @@ def _explain(present: set[str], *, mitigated: bool) -> str:
         subject = "The user advertised paid art commissions"
     elif "offer" in present:
         subject = "The user solicited art commissions"
+    elif "showcase_channel" in present:
+        subject = "The user posted an image of their own work in an art showcase channel"
     elif {"showcase", "pointer"} & present:
         subject = "The user promoted their own artwork"
     else:
@@ -380,6 +390,8 @@ def _explain(present: set[str], *, mitigated: bool) -> str:
         contributors.append("presentation of their own artwork")
     if "pointer" in present:
         contributors.append("pointers to a profile or external page")
+    if "stylized_name" in present:
+        contributors.append("stylized display name")
     if contributors:
         sentence += f" Their {_join(contributors)} contributed to the detection."
     if mitigated:
@@ -463,6 +475,13 @@ def evaluate(
     # their own art and pointing readers elsewhere, is reported for review.
     newcomer_talk = newcomer and sells
     newcomer_promo = newcomer and asset and bool(classes & {"showcase", "pointer"})
+    # A first message that shows an image in an art showcase channel, in the voice of someone presenting their own
+    # work, or under a stylized display name. Review only: it is never deleted automatically.
+    fancy_name = textlib.has_stylized_name(ctx.display_name)
+    showcase_post = (
+        newcomer and prior == 0 and ctx.in_showcase_channel and ctx.image_count > 0 and not ctx.is_edit
+        and (bool(found["showcase"]) or fancy_name)
+    )
     if strong:
         rule = "strong_commission_ad"
     elif moderate:
@@ -471,6 +490,8 @@ def evaluate(
         rule = "newcomer_commission_talk"
     elif newcomer_promo:
         rule = "newcomer_art_promotion"
+    elif showcase_post:
+        rule = "newcomer_showcase_post"
     else:
         return None
     # Established members are only reported for a clear, strong advertisement.
@@ -482,7 +503,7 @@ def evaluate(
         return None
     # Saying "I just finished my art" is exactly what a newcomer promoting their work says,
     # so discussion wording does not excuse a newcomer art promotion.
-    discussing = bool(found["discussion"]) and rule != "newcomer_art_promotion"
+    discussing = bool(found["discussion"]) and rule not in ("newcomer_art_promotion", "newcomer_showcase_post")
     mitigated = requesting or discussing or bool(found["report"])
     if mitigated and not strong:
         return None
@@ -507,6 +528,10 @@ def evaluate(
     present = set(classes)
     if asset:
         present.add("asset")
+    if rule == "newcomer_showcase_post":
+        present |= {"showcase_channel", "image"}
+    if fancy_name:
+        present.add("stylized_name")
     present |= {
         key
         for key, on in (
@@ -518,15 +543,17 @@ def evaluate(
         if on
     }
 
-    order = ("recent_account", "recent_join", "first_message", "early_message", "asset",
-             "offer", "promo", "pricing", "dm", "prompt", "showcase", "pointer")
-    kinds = {key: "context" for key in order[:4]} | {key: "content" for key in order[4:]}
+    order = ("recent_account", "recent_join", "first_message", "early_message", "showcase_channel", "asset",
+             "offer", "promo", "pricing", "dm", "prompt", "showcase", "pointer", "image")
+    kinds = {key: "context" for key in order[:5]} | {key: "content" for key in order[5:]}
     factors = [Factor(key, _LABELS[key], kinds[key]) for key in order if key in present]
     if mitigated:
         factors.append(Factor("mitigating", _LABELS["mitigating"], "mitigating"))
-    # Stylized text is shown for moderator context only. It never influences the decision.
+    # Stylized text is shown for moderator context. Alone it never decides anything.
     if textlib.has_stylized_unicode(ctx.content):
         factors.append(Factor("stylized", _LABELS["stylized"], "informational"))
+    if fancy_name:
+        factors.append(Factor("stylized_name", _LABELS["stylized_name"], "informational"))
 
     # Interleave classes so one noisy class cannot crowd the others out of the stored list.
     phrases: list[str] = []

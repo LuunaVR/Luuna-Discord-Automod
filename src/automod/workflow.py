@@ -74,6 +74,36 @@ class IncomingMessage:
     joined_at: int | None = None  # unix seconds
     is_edit: bool = False
     parent_channel_id: int | None = None
+    display_name: str = ""
+
+
+RESCAN_HOURS = 24
+RESCAN_COOLDOWN_SECONDS = 60
+RESCAN_KEPT = 50  # candidates kept in a report, which the screen shows only the first few of
+
+
+@dataclass(frozen=True, slots=True)
+class RescanCandidate:
+    user_id: int
+    channel_id: int
+    message_id: int
+    rule: str
+    suggested: str
+    factors: tuple[str, ...]
+    content: str
+    live: bool = True  # False when only a rescan can show it, because live reports for it are off
+
+
+@dataclass(frozen=True, slots=True)
+class RescanReport:
+    """What a rescan of recent messages found. Nothing in it has been saved or acted on."""
+
+    messages: int = 0
+    channels: int = 0
+    already_reported: int = 0
+    candidates: tuple[RescanCandidate, ...] = ()
+    stopped_early: bool = False
+    problem: str = ""  # set when nothing was scanned
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +180,8 @@ class ModerationService:
         self.health: Health = health or _OpenHealth()
         self._stopped = stopped
         self._clock = clock
+        self._rescanning: set[int] = set()
+        self._last_rescan: dict[int, int] = {}
 
     def now(self) -> int:
         return int(self._clock())
@@ -196,6 +228,93 @@ class ModerationService:
         )
         return {"deleted": deleted, "failed": failed, "limited": limited}
 
+    @staticmethod
+    def _context(msg: IncomingMessage, cfg: GuildConfig, prior: int | None, now: int, *, preview: bool = False) -> MessageContext:
+        """What the rule engine is told about a message. Live judging and a rescan both use this, so they always agree."""
+        in_channel = msg.channel_id in cfg.showcase_channel_ids or msg.parent_channel_id in cfg.showcase_channel_ids
+        showcase = in_channel and (cfg.showcase_live or preview)  # a rescan can always preview what the setting would find
+        return MessageContext(
+            content=msg.content,
+            account_age_days=None if msg.account_created_at is None else max(0, now - msg.account_created_at) / SECONDS_PER_DAY,
+            joined_age_hours=None if msg.joined_at is None else max(0, now - msg.joined_at) / 3600,
+            prior_message_count=prior,
+            is_edit=msg.is_edit,
+            image_count=count_images(msg.attachments),
+            display_name=msg.display_name,
+            in_showcase_channel=showcase,
+        )
+
+    async def rescan_recent(self, guild_id: int, *, hours: int = RESCAN_HOURS) -> RescanReport:
+        """Judge the last day of messages again with today's rules, to see what would be reported now.
+
+        It only reads. It saves no case, deletes nothing, mutes nobody and posts nothing, so it is safe to run
+        whenever the detection rules change. Messages that already belong to a case, and people who already have
+        an open case, are counted but not listed again.
+        """
+        cfg = self.configs.get(guild_id)
+        if cfg is None or cfg.missing_required():
+            return RescanReport(problem="Finish the configuration first.")
+        if self._stopped():
+            return RescanReport(problem="The Emergency Stop is on.")
+        if guild_id in self._rescanning:
+            return RescanReport(problem="A rescan is already running.")
+        wait = RESCAN_COOLDOWN_SECONDS - (self.now() - self._last_rescan.get(guild_id, -RESCAN_COOLDOWN_SECONDS))
+        if wait > 0:
+            return RescanReport(problem=f"A rescan just finished. Try again in {wait} seconds.")
+        self._rescanning.add(guild_id)
+        try:
+            return await self._rescan(guild_id, cfg, hours)
+        finally:
+            self._rescanning.discard(guild_id)
+            self._last_rescan[guild_id] = self.now()
+
+    async def _rescan(self, guild_id: int, cfg: GuildConfig, hours: int) -> RescanReport:
+        now = self.now()
+        since = now - hours * 3600
+        owner_id = await self.gateway.owner_id(guild_id) or 0
+        reported = self.cases.reported_since(guild_id, max(0, since * 1000 - DISCORD_EPOCH_MS) << 22)
+        busy_users = self.cases.open_case_user_ids(guild_id)
+
+        messages: list[IncomingMessage] = []
+        channels = 0
+        stopped_early = False
+        for channel_id in await self.gateway.text_channel_ids(guild_id):
+            batch = await self.gateway.messages_since(guild_id, channel_id, since)
+            if batch is None:
+                stopped_early = True  # a limit or Discord said wait, so what was read so far is still reported
+                break
+            channels += 1
+            messages.extend(batch)
+
+        # Counts include the messages being judged, so each message is judged as it was when it was sent.
+        newer: dict[int, list[int]] = {}
+        for msg in messages:
+            newer.setdefault(msg.author.user_id, []).append(msg.message_id)
+        candidates: list[RescanCandidate] = []
+        already = 0
+        for msg in sorted(messages, key=lambda m: m.message_id, reverse=True):
+            if exempt_reason(msg.author, msg.channel_id, cfg, owner_id=owner_id, own_user_id=self.own_user_id,
+                             parent_channel_id=msg.parent_channel_id):
+                continue
+            known = self.activity.prior_count(guild_id, msg.author.user_id, cfg.detection.established_message_count)
+            if known is None:
+                continue  # not known yet, which never makes anyone a newcomer
+            from_here = sum(1 for other in newer[msg.author.user_id] if other >= msg.message_id)
+            ctx = self._context(msg, cfg, max(0, known - from_here), now, preview=True)
+            detection = evaluate(ctx, cfg.detection, automatic_allowed=False)
+            if detection is None:
+                continue
+            if (msg.channel_id, msg.message_id) in reported or msg.author.user_id in busy_users:
+                already += 1
+                continue
+            if len(candidates) < RESCAN_KEPT:
+                candidates.append(RescanCandidate(
+                    msg.author.user_id, msg.channel_id, msg.message_id, detection.rule, detection.suggested_action.value,
+                    tuple(f.label for f in detection.factors), msg.content,
+                    live=cfg.showcase_live or detection.rule != "newcomer_showcase_post",
+                ))
+        return RescanReport(len(messages), channels, already, tuple(candidates), stopped_early)
+
     async def handle_message(self, msg: IncomingMessage) -> Recorded | None:
         if self._stopped():
             return None  # the emergency stop: nothing is judged, recorded, deleted, or posted
@@ -211,14 +330,7 @@ class ModerationService:
 
         now = self.now()
         prior = self.activity.prior_count(msg.guild_id, msg.author.user_id, cfg.detection.established_message_count)
-        ctx = MessageContext(
-            content=msg.content,
-            account_age_days=None if msg.account_created_at is None else max(0, now - msg.account_created_at) / SECONDS_PER_DAY,
-            joined_age_hours=None if msg.joined_at is None else max(0, now - msg.joined_at) / 3600,
-            prior_message_count=prior,
-            is_edit=msg.is_edit,
-            image_count=count_images(msg.attachments),
-        )
+        ctx = self._context(msg, cfg, prior, now)
         allowed = self.health.destructive_allowed(msg.guild_id) and not self.breaker.is_open(msg.guild_id)
         detection = evaluate(ctx, cfg.detection, automatic_allowed=allowed)
         if detection is None:

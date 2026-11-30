@@ -46,6 +46,7 @@ class Recorder:
     async def defer(self, **kw): await self._rec("defer", **kw)
     async def edit_message(self, **kw): await self._rec("edit_message", **kw)
     async def send(self, *a, **kw): self.calls.append(("followup", a, kw))
+    async def edit_original(self, **kw): self.calls.append(("edit_original_response", (), kw))
 
     def names(self):
         return [c[0] for c in self.calls]
@@ -56,7 +57,7 @@ def interaction(custom_id, *, user=MODERATOR, guild_id=G1, kind=discord.Interact
     followup = response
     payload = {"custom_id": custom_id, **(data or {})}
     return SimpleNamespace(type=kind, data=payload, response=response, followup=followup, guild_id=guild_id,
-                           user=SimpleNamespace(id=user), message=message)
+                           user=SimpleNamespace(id=user), message=message, edit_original_response=response.edit_original)
 
 
 def message_obj(author=BOT, message_id=1, ephemeral=False):
@@ -527,3 +528,49 @@ async def test_sending_a_tested_message_to_moderators_posts_a_review(bot, admin)
     again = admin_click(session, "test_send")  # sending twice needs a new test
     await bot.client.on_interaction(again)
     assert "Run a test" in again.response.calls[0][2]["content"]
+
+
+async def test_rescan_shows_progress_then_the_result_in_the_same_message_and_changes_nothing(bot, admin):
+    session = await start_session(admin, guild=100000000000000001)
+    event = admin_click(session, "rescan")
+    await bot.client.on_interaction(event)
+    assert event.response.names() == ["edit_message", "edit_original_response"]
+    progress, result = (c[2]["view"].to_components() for c in event.response.calls)
+    assert "Reading the last 24 hours" in str(progress) and not any(c["type"] == 1 for c in progress)  # nothing to click meanwhile
+    assert "Rescan Of The Last 24 Hours" in str(result) and "Nothing new would be reported." in str(result)
+    assert [b["label"] for b in result[-1]["components"]] == ["Rescan Again", "Back"]
+    assert not bot.svc.cases.list_open(100000000000000001) and not bot.gw.reviews
+    again = admin_click(session, "rescan")  # a second press right away is refused kindly, not run
+    await bot.client.on_interaction(again)
+    assert "just finished" in str(again.response.calls[1][2]["view"].to_components())
+
+
+async def test_only_the_owner_can_rescan_and_a_failure_is_reported_not_raised(bot, admin):
+    session = await start_session(admin, guild=100000000000000001)
+    stranger = admin_click(session, "rescan", user=510000000000000002)
+    await bot.client.on_interaction(stranger)
+    assert "not available" in stranger.response.calls[0][2]["content"]
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    bot.client.service.rescan_recent = broken
+    event = admin_click(session, "rescan")
+    await bot.client.on_interaction(event)
+    assert "could not finish" in str(event.response.calls[1][2]["view"].to_components())
+
+
+async def test_the_showcase_switch_is_staged_then_saved_like_any_other_setting(bot, admin):
+    session = await start_session(admin, guild=100000000000000001)
+    assert admin.svc.current_config(100000000000000001).showcase_live is False
+    on = admin_click(session, "toggle_live")
+    await bot.client.on_interaction(on)
+    assert on.response.names() == ["edit_message"] and session.pending["showcase_live"] is True
+    assert "On. New posts are reported as they happen." in str(on.response.calls[0][2]["view"].to_components())
+    assert admin.svc.current_config(100000000000000001).showcase_live is False  # nothing is saved until Save
+    off = admin_click(session, "toggle_live")
+    await bot.client.on_interaction(off)
+    assert session.pending["showcase_live"] is False
+    await bot.client.on_interaction(admin_click(session, "toggle_live"))
+    await bot.client.on_interaction(admin_click(session, "save"))
+    assert admin.svc.current_config(100000000000000001).showcase_live is True

@@ -74,6 +74,22 @@ def normalize_for_detection(raw: str) -> str:
     return text.strip()
 
 
+_DISCORD_FILE_URL = re.compile(
+    r"https://(?:cdn\.discordapp\.com|media\.discordapp\.net)/attachments/[0-9]{15,22}/[0-9]{15,22}/"
+    r"[A-Za-z0-9._%~+-]{1,200}(?:\?[A-Za-z0-9_=&%.~+-]{0,600})?$"
+)
+
+
+def discord_file_url(url: str) -> str | None:
+    """The link if it is one of Discord's own attachment links, else None.
+
+    The strict shape means a stored or shown link can only ever point at Discord's file host, and contains
+    nothing that could break out of a Markdown link. The bot never fetches these links. A moderator opens one
+    in their own browser, so the file never touches the machine the bot runs on.
+    """
+    return url if len(url) <= 900 and _DISCORD_FILE_URL.fullmatch(url) else None
+
+
 def has_stylized_unicode(raw: str) -> bool:
     """True when NFKC folding changes visible letters (mathematical or fullwidth forms)."""
     sample = raw[:MAX_DETECTION_CHARS]
@@ -81,6 +97,30 @@ def has_stylized_unicode(raw: str) -> bool:
         if unicodedata.category(ch)[0] == "L" and unicodedata.normalize("NFKC", ch) != ch:
             return True
     return False
+
+
+def _is_emoji(ch: str) -> bool:
+    code = ord(ch)
+    return 0x1F000 <= code <= 0x1FAFF or 0x2600 <= code <= 0x26FF or 0xFE00 <= code <= 0xFE0F or code == 0x200D
+
+
+def has_stylized_name(name: str) -> bool:
+    """True when a display name is mostly styled lookalike letters and decorations instead of plain text.
+
+    The whole name is judged: one emoji or one fancy letter in an otherwise ordinary name does not count.
+    A stylized name is only ever a supporting signal and never decides anything alone.
+    """
+    chars = [ch for ch in name[:64] if not ch.isspace() and not _is_emoji(ch)]  # emoji are ordinary in names
+    if len(chars) < 4:
+        return False
+    styled = 0
+    for ch in chars:
+        category = unicodedata.category(ch)
+        if category[0] == "L" and unicodedata.normalize("NFKC", ch) != ch:
+            styled += 1  # mathematical, fullwidth or enclosed letters
+        elif category in ("So", "Sk", "Mn", "Me") or (ord(ch) > 0x7F and category[0] == "P"):
+            styled += 1  # decorative symbols, combining marks and unusual punctuation
+    return styled >= 3 and styled / len(chars) >= 0.5
 
 
 def truncate(text: str, limit: int) -> str:

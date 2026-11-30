@@ -125,6 +125,8 @@ class GuildConfig:
     exempt_channel_ids: frozenset[int] = frozenset()
     trusted_user_ids: frozenset[int] = frozenset()
     promo_channel_ids: frozenset[int] = frozenset()  # commission advertising is allowed here
+    showcase_live: bool = False  # off: the showcase signal only shows in a rescan. On: new posts are reported as they happen
+    showcase_channel_ids: frozenset[int] = frozenset()  # where people post their own art; a newcomer's first image here is reviewed
     detection: DetectionSettings = DetectionSettings()
     reminder_offsets: tuple[int, ...] = DEFAULT_REMINDER_OFFSETS
     templates: Mapping[str, str] = field(default_factory=lambda: dict(DEFAULT_TEMPLATES))
@@ -145,6 +147,8 @@ class GuildConfig:
             "exempt_channel_ids": sorted(self.exempt_channel_ids),
             "trusted_user_ids": sorted(self.trusted_user_ids),
             "promo_channel_ids": sorted(self.promo_channel_ids),
+            "showcase_channel_ids": sorted(self.showcase_channel_ids),
+            "showcase_live": self.showcase_live,
             "detection": {f.name: getattr(self.detection, f.name) for f in fields(DetectionSettings)},
             "reminder_offsets": list(self.reminder_offsets),
             "templates": dict(self.templates),
@@ -219,6 +223,10 @@ def parse_config(data: Mapping[str, Any]) -> GuildConfig:
             raise ConfigError("notification settings are not valid")
         enabled[key] = value
 
+    live = data.get("showcase_live", False)
+    if not isinstance(live, bool):
+        raise ConfigError("showcase reports must be on or off")
+
     return GuildConfig(
         log_channel_id=optional_id("log_channel_id", "moderation logs channel"),
         moderator_role_id=optional_id("moderator_role_id", "moderator role"),
@@ -226,6 +234,8 @@ def parse_config(data: Mapping[str, Any]) -> GuildConfig:
         exempt_channel_ids=_id_set(data.get("exempt_channel_ids", ()), "exempt channel"),
         trusted_user_ids=_id_set(data.get("trusted_user_ids", ()), "trusted user"),
         promo_channel_ids=_id_set(data.get("promo_channel_ids", ()), "promotional channel"),
+        showcase_channel_ids=_id_set(data.get("showcase_channel_ids", ()), "showcase channel"),
+        showcase_live=live,
         detection=detection,
         reminder_offsets=offsets,
         templates=templates,
@@ -241,7 +251,7 @@ def validate_for_guild(config: GuildConfig, *, role_ids: frozenset[int], channel
         raise ConfigError("Moderation Logs Channel does not belong to this server")
     if not config.exempt_role_ids <= role_ids:
         raise ConfigError("An exempt role does not belong to this server")
-    if not (config.exempt_channel_ids | config.promo_channel_ids) <= channel_ids:
+    if not (config.exempt_channel_ids | config.promo_channel_ids | config.showcase_channel_ids) <= channel_ids:
         raise ConfigError("An exempt channel does not belong to this server")
 
 

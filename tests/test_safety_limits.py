@@ -196,7 +196,7 @@ def test_the_default_limits_are_conservative_and_complete():
     for kind in ("delete_message", "role_change", "dm", "post", "owner_notice", "ban", "kick"):
         policy = DEFAULT_POLICIES[kind]
         assert policy.per_guild and policy.overall, kind  # every acting kind is capped per server and overall
-    assert {"admin_reply", "lookup", "review_submit", "interaction"} <= set(DEFAULT_POLICIES)
+    assert {"admin_reply", "lookup", "history", "review_submit", "interaction"} <= set(DEFAULT_POLICIES)
 
 
 # The guarded gateway.

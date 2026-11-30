@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Protocol
+from typing import Any, Protocol
 
 from .authority import MemberView
 from .models import Case
@@ -67,6 +67,10 @@ class Gateway(Protocol):
     async def update_review(self, case: Case) -> Result: ...
     async def post_reminder(self, case: Case, slot: int) -> Result: ...
     async def notify_owner(self, guild_id: int, kind: str, text: str) -> Result: ...
+    async def text_channel_ids(self, guild_id: int) -> list[int]:
+        """Text channels where the bot can read the history."""
+    async def messages_since(self, guild_id: int, channel_id: int, since: int) -> list[Any] | None:
+        """Messages from people in one channel since a unix time, or None when a limit or Discord refused. Read only."""
     async def throttle_status(self, guild_id: int) -> dict[str, int]:
         """Kinds of action that are paused by a rate limit right now, with seconds until each is free."""
 

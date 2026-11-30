@@ -110,7 +110,7 @@ def test_the_documented_action_limits_match_the_real_defaults():
     text = body(ROOT / "docs" / "security.md")
     rows = [("Message deletion", "delete_message"), ("Ban", "ban"), ("Kick", "kick"), ("Mute or unmute", "role_change"),
             ("Direct message", "dm"), ("Posted or edited message", "post"), ("Owner notice", "owner_notice"),
-            ("Member and ban lookups", "lookup"), ("Review submissions", "review_submit"),
+            ("Member and ban lookups", "lookup"), ("Message history reads for a rescan", "history"), ("Review submissions", "review_submit"),
             ("Direct message replies", "admin_reply"), ("Button and form clicks", "interaction")]
     for label, kind in rows:
         policy = DEFAULT_POLICIES[kind]

@@ -382,7 +382,7 @@ def _merge(base: GuildConfig, updates: Mapping[str, Any]) -> GuildConfig:
     data = json_roundtrip(base)
     allowed = {
         "log_channel_id", "moderator_role_id", "exempt_role_ids", "exempt_channel_ids",
-        "promo_channel_ids", "trusted_user_ids", "detection", "reminder_offsets", "templates", "template_enabled",
+        "promo_channel_ids", "showcase_channel_ids", "showcase_live", "trusted_user_ids", "detection", "reminder_offsets", "templates", "template_enabled",
     }
     for key, value in updates.items():
         if key not in allowed:

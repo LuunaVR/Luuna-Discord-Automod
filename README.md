@@ -20,6 +20,7 @@ Now the ad is deleted right away, and the moderators get a single message with w
 - **Treats newcomers more strictly than regulars.** A newcomer is someone with fewer than 25 known earlier messages, counted from a one-time history scan. Account age alone never triggers anything.
 - **Deletes only what is clear.** A newcomer who plainly offers commissions as the seller has the message removed. Someone saying they *commissioned* something, showing their art, or posting only an image is reported but never deleted.
 - **Alerts moderators with the evidence.** The review message pings the moderator role and shows who, when, what was said, what the bot already did, and a suggested action: KICK for an account at least 60 days old, otherwise BAN.
+- **Can look again on demand.** After the rules change, a Rescan re-judges the last 24 hours and lists anything new it would report, without saving, deleting or reporting anything.
 - **Lets a moderator decide in one step.** Ban, kick, mute, warn, no action or false positive, from a native Discord form. Bans and kicks also remove the person's messages.
 - **Is careful by design.** Every action the bot takes is rate limited with persisted caps, a circuit breaker pauses automatic deletes during a flood, and a maintainer can press **Emergency Stop** from Discord.
 - **Needs no web dashboard.** Server owners configure it in a private direct message. The maintainer has a console for editing rules and limits live and reading logs.

@@ -6,7 +6,8 @@ The library is downloaded once into the git-ignored folder ``.local/diagram-tool
 SHA-256 value. Playwright must be installed in the Python that runs this script, for example in a throwaway
 virtual environment under ``.local``; it is not a project dependency.
 
-    python tools/render_docs/diagrams.py
+    python tools/render_docs/diagrams.py            # every diagram
+    python tools/render_docs/diagrams.py menus      # only the named ones
 
 Names inside diagrams describe what a reader sees. Nothing private belongs in a source file.
 """
@@ -100,7 +101,7 @@ DRAW = """async ({code, config}) => {
 }"""
 
 
-def render_all() -> list[Path]:
+def render_all(only: set[str] | None = None) -> list[Path]:
     from playwright.sync_api import sync_playwright
 
     script = mermaid_script()
@@ -110,6 +111,8 @@ def render_all() -> list[Path]:
         try:
             context = browser.new_context(device_scale_factor=2)
             for source in sorted(SOURCES.glob("*.mmd")):
+                if only and source.stem not in only:
+                    continue
                 code = source.read_text(encoding="utf-8")
                 for theme in THEMES:
                     page = context.new_page()
@@ -128,5 +131,5 @@ def render_all() -> list[Path]:
 
 
 if __name__ == "__main__":
-    for file in render_all():
+    for file in render_all(set(sys.argv[1:]) or None):
         print(f"{file.relative_to(ROOT).as_posix()}: {file.stat().st_size // 1024} KB")

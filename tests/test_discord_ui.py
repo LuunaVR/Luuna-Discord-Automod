@@ -163,7 +163,7 @@ def test_management_panel_matches_the_specification():
                      "**False Positives:** 1", f"-# Last Checked: <t:{T - 120}:R>"):
         assert expected in body, expected
     buttons = payload[1]["components"]
-    assert [(b["label"], b["style"]) for b in buttons] == [("Recheck", 1), ("Configure", 2), ("Test", 2)]
+    assert [(b["label"], b["style"]) for b in buttons] == [("Recheck", 1), ("Configure", 2), ("Test", 2), ("Rescan", 2)]
     assert all(ids.parse_admin(b["custom_id"]).session == SESSION for b in buttons)
     assert not any(b["label"] in ("Enable", "Disable", "Switch Server") for b in buttons)
 
@@ -213,7 +213,7 @@ def test_configure_view_lists_each_setting_with_a_change_button_and_reflects_uns
     assert [c["type"] for c in payload] == [CONTAINER, ROW]
     buttons = [c for c in walk(payload) if c["type"] == 2]
     assert [ids.parse_admin(b["custom_id"]).action for b in buttons if b["label"] == "Change"] == [
-        "pick_logs", "pick_mod", "pick_exempt_roles", "pick_exempt_channels", "pick_promo", "trusted"]
+        "pick_logs", "pick_mod", "pick_exempt_roles", "pick_exempt_channels", "pick_promo", "pick_showcase", "trusted"]
     body = "\n".join(c["content"] for c in walk(payload) if c["type"] == TEXT)
     assert "#chan\\-1" in body and "Role 1" in body and "Role 3, Role 4" in body and "Not set" in body
     assert [b["label"] for b in payload[1]["components"]] == ["Save", "Detection Settings", "Notifications", "Back"]

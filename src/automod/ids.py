@@ -23,9 +23,9 @@ CASE_ACTIONS: Final = frozenset({"review", "details", "resolved", "review_modal"
 ADMIN_ACTIONS: Final = frozenset({
     "server_select", "page_prev", "page_next", "recheck", "configure", "test", "test_modal",
     "save", "detection", "detection_modal", "notifications", "notifications_modal",
-    "cfg_logs", "cfg_mod", "cfg_exempt_roles", "cfg_exempt_channels", "cfg_promo",
-    "back_panel", "panel_back", "test_send",
-    "pick_logs", "pick_mod", "pick_exempt_roles", "pick_exempt_channels", "pick_promo",
+    "cfg_logs", "cfg_mod", "cfg_exempt_roles", "cfg_exempt_channels", "cfg_promo", "cfg_showcase",
+    "back_panel", "panel_back", "test_send", "rescan", "toggle_live",
+    "pick_logs", "pick_mod", "pick_exempt_roles", "pick_exempt_channels", "pick_promo", "pick_showcase",
     "pick_prev", "pick_next", "pick_clear", "pick_back", "trusted", "trusted_modal",
     # Maintainer console. Only the configured maintainer can use these.
     "m_home", "m_status", "m_rules", "m_rule_class", "m_rule_edit", "m_rule_modal",

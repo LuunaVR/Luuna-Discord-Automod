@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from .admin import GuildStructure
 from .config import GuildConfig
@@ -72,6 +73,14 @@ class GuardedGateway:
         if await self._gate("lookup", guild_id):
             return None
         return await self._inner.is_banned(guild_id, user_id)
+
+    async def text_channel_ids(self, guild_id: int) -> list[int]:
+        return await self._inner.text_channel_ids(guild_id)
+
+    async def messages_since(self, guild_id: int, channel_id: int, since: int) -> list[Any] | None:
+        if await self._gate("history", guild_id):
+            return None  # reading history has its own limit, so it can never starve the lookups a moderator needs
+        return await self._inner.messages_since(guild_id, channel_id, since)
 
     async def can_act(self, guild_id: int, channel_id: int, log_channel_id: int) -> ActCheck:
         return await self._inner.can_act(guild_id, channel_id, log_channel_id)

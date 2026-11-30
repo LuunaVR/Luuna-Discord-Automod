@@ -44,6 +44,9 @@ class FakeGateway:
         self._next_message_id = 900000000000000000
         self.lookup_unknown: set[tuple[int, int]] = set()
         self.throttled: dict[str, int] = {}
+        self.readable_channels: list[int] = []
+        self.history: dict[int, list[Any]] = {}
+        self.history_refused: set[int] = set()
 
     # Test setup helpers.
     def add_member(self, guild: int, user: int, *, roles=(), position: int = 0, **perms: bool) -> MemberView:
@@ -80,6 +83,15 @@ class FakeGateway:
         if self.present.get(key):
             return MemberLookup("present", self.members[key])
         return MemberLookup("absent")
+
+    async def text_channel_ids(self, guild_id) -> list[int]:
+        return list(self.readable_channels)
+
+    async def messages_since(self, guild_id, channel_id, since):
+        self.calls.append(("messages_since", (guild_id, channel_id)))
+        if channel_id in self.history_refused:
+            return None
+        return list(self.history.get(channel_id, []))
 
     async def can_act(self, guild_id, channel_id, log_channel_id) -> ActCheck:
         self.calls.append(("can_act", (guild_id,)))

@@ -25,6 +25,10 @@ The first public release. Nothing has been published yet.
 - Signed releases, an automatic updater with health verification and rollback, systemd units, daily backups and retention.
 - A secret and privacy scanner for commits, pushes and the whole history, git hooks, gitleaks, and GitHub Actions workflows with pinned actions.
 - Documentation with diagrams, and pictures rendered from the bot's real message layouts.
+- A Rescan button that re-judges the last 24 hours of messages with the current rules and lists what would be reported now, without saving, deleting or reporting anything.
+- An Art Showcase Channels setting. A newcomer's first message with an image there is reported for review when it talks about their own work or their display name is made of stylized letters. It is never deleted automatically, and it stays off for new messages until Showcase Reports is turned on, while a Rescan can always preview it.
+- An Open Image link for each image in the private Details view, using Discord's own link, so moderators can still look at an image for about a day after its message is deleted. The bot never downloads or copies images.
+- Wider own-work wording such as "my older pieces" and "one of my earlier works", and a stylized display name shown as context on reports.
 
 ### Updated
 

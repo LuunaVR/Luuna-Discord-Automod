@@ -5,6 +5,7 @@ flowchart LR
         recheck["Recheck"]
         configure["Configure"]
         test["Test"]
+        rescan["Rescan"]
     end
     subgraph maintainer["Maintainer Sees"]
         console["Console"]
@@ -20,6 +21,7 @@ flowchart LR
     panel --> recheck
     panel --> configure
     panel --> test
+    panel --> rescan
     console --> status
     console --> rules
     console --> limits

@@ -60,7 +60,7 @@ CATEGORY_HELP = {
 KIND_LABELS = {
     "delete_message": "Message Deletion", "ban": "Ban", "kick": "Kick", "role_change": "Mute and Unmute",
     "dm": "Direct Message", "post": "Posted or Edited Message", "owner_notice": "Owner Notice",
-    "lookup": "Member and Ban Lookups", "review_submit": "Review Submissions", "admin_reply": "Direct Message Replies",
+    "lookup": "Member and Ban Lookups", "history": "Message History Reads", "review_submit": "Review Submissions", "admin_reply": "Direct Message Replies",
     "interaction": "Button and Form Clicks", "breaker": "Flag Breaker",
 }
 SCOPE_LABELS = {"guild": "Per Server", "overall": "All Servers", "subject": "Per Person"}
