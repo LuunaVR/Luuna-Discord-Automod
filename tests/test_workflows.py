@@ -28,9 +28,7 @@ def test_permissions_are_declared_and_minimal(path):
     top = re.search(r"^permissions:\n((?:[ ]{2}.*\n)+)", body, re.M)
     assert top, "workflow must declare permissions at the top level"
     assert [line.strip() for line in top.group(1).splitlines()] == ["contents: read"]
-    granted = re.findall(r"^\s+(\w[\w-]*): write", body, re.M)
-    # The one write permission anywhere is code scanning results, for CodeQL, on public repositories.
-    assert granted == (["security-events"] if path.name == "security.yml" else [])
+    assert not re.findall(r"^\s+(\w[\w-]*): write", body, re.M)  # no workflow can write to anything
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
@@ -62,10 +60,11 @@ def test_downloaded_tools_are_checksum_verified():
 
 
 
-def test_security_workflow_audits_dependencies_and_runs_codeql_only_on_public_repositories():
+def test_security_workflow_audits_dependencies_weekly_and_leaves_code_scanning_to_githubs_default_setup():
     body = text(next(p for p in WORKFLOWS if p.name == "security.yml"))
     assert "schedule:" in body and "pip-audit" in body and "--require-hashes" in body
-    assert "github.event.repository.private == false" in body  # code scanning on a private repository needs a paid plan
+    # GitHub rejects results from a CodeQL workflow while its own default setup is on, so there is no codeql job or action here.
+    assert "codeql-action" not in body and "security-events" not in body
 
 
 def test_ci_scans_the_whole_history_and_lints_the_workflows():

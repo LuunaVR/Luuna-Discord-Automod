@@ -1,9 +1,9 @@
 name: Security
 
-# Checks that need no change to the repository to start failing: new advisories appear for pinned
-# dependencies, and new analysis rules appear for the code. Runs weekly as well as on changes.
-# CodeQL runs on public repositories only, because code scanning on a private repository needs a
-# paid GitHub plan.
+# A check that needs no change to the repository to start failing: new advisories appear for pinned
+# dependencies. Runs weekly as well as on changes. Code scanning with CodeQL is GitHub's own default
+# setup, switched on in the repository settings, because GitHub does not accept results from a
+# workflow while that setup is on.
 on:
   push:
     branches: [main]
@@ -44,22 +44,3 @@ jobs:
           pip-audit --require-hashes -r requirements.lock --no-deps --disable-pip
           pip-audit --require-hashes -r requirements-dev.lock --no-deps --disable-pip
 
-  codeql:
-    name: CodeQL (Python)
-    if: github.event.repository.private == false
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      security-events: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          languages: python
-          build-mode: none
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          category: /language:python

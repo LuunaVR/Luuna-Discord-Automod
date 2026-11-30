@@ -9,7 +9,7 @@ The workflows are in `.github/workflows`. Every external action is pinned to a f
 | Workflow | Runs on | What it does |
 |---|---|---|
 | CI | Every push to `main` and every pull request | Runs the tests on Python 3.11, 3.12 and 3.13. Runs the project scanner on the files and on the full history, and gitleaks on both. Audits the pinned runtime dependencies. Lints the workflows with actionlint. Builds an unsigned validation archive and installs it the way the updater does. |
-| Security | Push to `main`, pull requests (not for documentation only changes), weekly, manual | Audits the runtime and development dependencies against known vulnerabilities. Runs CodeQL for Python on public repositories only, because code scanning on a private repository needs a paid GitHub plan. |
+| Security | Push to `main`, pull requests (not for documentation only changes), weekly, manual | Audits the runtime and development dependencies against known vulnerabilities. Code scanning is GitHub's own CodeQL default setup, switched on in the repository settings. It is not a workflow here, because GitHub refuses results from a CodeQL workflow while the default setup is on. |
 | Commit format | Push to `main`, manual | Checks that every commit message follows the commit message rule. Only the message is checked, because other people's commit addresses are theirs to publish. |
 | Release candidate | Manual | Runs the tests and the scan, then builds an unsigned archive and keeps it for seven days. It never publishes anything. |
 

@@ -34,7 +34,9 @@ The first public release. Nothing has been published yet.
 
 - Documentation diagrams are pre-rendered light and dark images, kept with their Mermaid sources, instead of Mermaid blocks.
 - Every documentation image is re-encoded without metadata.
+- Code scanning uses GitHub's default CodeQL setup instead of a workflow.
 
 ### Removed
 
 - Mermaid blocks in the README and the documents.
+- The CodeQL job in the security workflow.
